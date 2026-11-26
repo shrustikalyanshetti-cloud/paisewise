@@ -1,0 +1,6 @@
+{
+  "name": "PaisaWise",
+  "description": "Smart Financial Literacy & Budget Planner. Track spending, plan budgets, set savings goals, and build financial habits.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
