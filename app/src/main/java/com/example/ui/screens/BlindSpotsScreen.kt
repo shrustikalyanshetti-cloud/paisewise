@@ -57,6 +57,7 @@ import com.example.ui.theme.NavyPrimary
 fun BlindSpotsScreen(
     blindSpots: List<BlindSpot>,
     invisibleMoney: InvisibleMoneyReport,
+    hasUserData: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
@@ -141,21 +142,37 @@ fun BlindSpotsScreen(
                     val highRisks = blindSpots.count { it.severity == AlertSeverity.CRITICAL }
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (highRisks > 0) AlertRed.copy(alpha = 0.2f) else EmeraldGreen.copy(alpha = 0.2f),
+                        color = when {
+                            !hasUserData -> Navy900.copy(alpha = 0.5f)
+                            highRisks > 0 -> AlertRed.copy(alpha = 0.2f)
+                            else -> EmeraldGreen.copy(alpha = 0.2f)
+                        },
                         modifier = Modifier.weight(1f)
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text(
                                 text = "Critical Risks",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = if (highRisks > 0) AlertRed else EmeraldGreen
+                                    color = when {
+                                        !hasUserData -> Indigo100
+                                        highRisks > 0 -> AlertRed
+                                        else -> EmeraldGreen
+                                    }
                                 )
                             )
                             Text(
-                                text = if (highRisks > 0) "$highRisks Urgent" else "All Clear",
+                                text = when {
+                                    !hasUserData -> "Add Data"
+                                    highRisks > 0 -> "$highRisks Urgent"
+                                    else -> "All Clear"
+                                },
                                 style = MaterialTheme.typography.titleMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = if (highRisks > 0) Color.White else EmeraldGreen
+                                    color = when {
+                                        !hasUserData -> Color.White
+                                        highRisks > 0 -> Color.White
+                                        else -> EmeraldGreen
+                                    }
                                 )
                             )
                         }
@@ -170,7 +187,32 @@ fun BlindSpotsScreen(
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
         )
 
-        if (blindSpots.isEmpty()) {
+        if (!hasUserData) {
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("blind_spots_empty_card"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("🔎", fontSize = 36.sp)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Not enough data yet.",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Add your income, transactions, or budgets so PaisaWise can analyze your spending patterns and uncover financial blind spots.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+        } else if (blindSpots.isEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -301,71 +343,51 @@ fun BlindSpotsScreen(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                Text(
-                    text = "Identified Micro-Spending Habits:",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                )
+                if (invisibleMoney.items.isEmpty()) {
+                    Text(
+                        text = "No small recurring micro-expenses detected from your logged transactions yet.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                } else {
+                    Text(
+                        text = "Identified Micro-Spending Habits:",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                    )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
-                invisibleMoney.items.forEach { item ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    invisibleMoney.items.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = item.emoji, fontSize = 16.sp)
-                                Spacer(modifier = Modifier.width(8.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(text = item.emoji, fontSize = 16.sp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = item.description,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                                    )
+                                }
                                 Text(
-                                    text = item.description,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium)
+                                    text = CurrencyFormatter.formatINR(item.monthlyEstimate),
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 )
                             }
-                            Text(
-                                text = CurrencyFormatter.formatINR(item.monthlyEstimate),
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            )
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // Recommendation text
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Indigo50.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lightbulb,
-                            contentDescription = "Tip",
-                            tint = NavyPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Cutting just 2 impulse orders a week can fund your entire emergency fund in 8 months.",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 12.sp
-                            )
-                        )
                     }
                 }
             }

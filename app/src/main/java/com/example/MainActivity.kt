@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -21,11 +22,14 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: PaisaWiseViewModel by viewModels {
         val database = AppDatabase.getDatabase(applicationContext)
+        val prefs = applicationContext.getSharedPreferences("paisawise_prefs", Context.MODE_PRIVATE)
         val repository = PaisaWiseRepository(
             transactionDao = database.transactionDao(),
             budgetDao = database.budgetDao(),
             savingsGoalDao = database.savingsGoalDao(),
-            familyDao = database.familyDao()
+            familyDao = database.familyDao(),
+            userDao = database.userDao(),
+            prefs = prefs
         )
         PaisaWiseViewModelFactory(repository)
     }

@@ -45,6 +45,7 @@ import com.example.data.model.CurrencyFormatter
 import com.example.data.model.FutureProjectionSummary
 import com.example.data.model.WhatIfComparison
 import com.example.data.model.WhatIfScenarioType
+import com.example.data.repository.FinanceCalculators
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.EmeraldGreen
 import com.example.ui.theme.EmeraldLight
@@ -125,17 +126,25 @@ fun FutureSimulatorScreen(
 
                 // Big Projected Corpus at selected Horizon
                 Text(
-                    text = "Projected Wealth at Age ${currentAge + selectedHorizonYears} (${selectedHorizonYears} Years)",
+                    text = "Projected Wealth at Age ${currentAge + selectedHorizonYears} ($selectedHorizonYears Years)",
                     style = MaterialTheme.typography.labelMedium.copy(color = Indigo100)
                 )
                 Text(
-                    text = CurrencyFormatter.formatINR(projection.endSavings),
+                    text = if (projection.hasEnoughData) CurrencyFormatter.formatINR(projection.endSavings) else "--",
                     style = MaterialTheme.typography.headlineLarge.copy(
                         fontWeight = FontWeight.ExtraBold,
                         color = Color.White
                     ),
                     modifier = Modifier.testTag("projected_corpus_text")
                 )
+
+                if (!projection.hasEnoughData) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Add your income/expenses or move the Monthly Savings slider below to simulate your future.",
+                        style = MaterialTheme.typography.bodySmall.copy(color = Indigo100)
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -290,11 +299,12 @@ fun FutureSimulatorScreen(
                             )
                         )
                     }
+                    val clampedSavings = monthlySavings.toFloat().coerceIn(0f, 100000f)
                     Slider(
-                        value = monthlySavings.toFloat(),
+                        value = clampedSavings,
                         onValueChange = { onMonthlySavingsChanged(it.toDouble()) },
-                        valueRange = 1000f..50000f,
-                        steps = 48,
+                        valueRange = 0f..100000f,
+                        steps = 99,
                         colors = SliderDefaults.colors(
                             thumbColor = EmeraldGreen,
                             activeTrackColor = EmeraldGreen
@@ -315,29 +325,41 @@ fun FutureSimulatorScreen(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val y5 = monthlySavings * 12 * 5 * 1.3
-            val y10 = monthlySavings * 12 * 10 * 1.75
-            val y20 = monthlySavings * 12 * 20 * 3.8
+            val y5 = FinanceCalculators.calculateFutureProjection(
+                currentAge = currentAge,
+                monthlySavings = monthlySavings,
+                horizonYears = 5
+            ).endSavings
+            val y10 = FinanceCalculators.calculateFutureProjection(
+                currentAge = currentAge,
+                monthlySavings = monthlySavings,
+                horizonYears = 10
+            ).endSavings
+            val y20 = FinanceCalculators.calculateFutureProjection(
+                currentAge = currentAge,
+                monthlySavings = monthlySavings,
+                horizonYears = 20
+            ).endSavings
 
             MilestoneCard(
                 years = "5 Years",
                 age = currentAge + 5,
                 corpus = y5,
-                multiplier = "1.3x",
+                multiplier = "10% p.a.",
                 modifier = Modifier.weight(1f)
             )
             MilestoneCard(
                 years = "10 Years",
                 age = currentAge + 10,
                 corpus = y10,
-                multiplier = "1.75x",
+                multiplier = "10% p.a.",
                 modifier = Modifier.weight(1f)
             )
             MilestoneCard(
                 years = "20 Years",
                 age = currentAge + 20,
                 corpus = y20,
-                multiplier = "3.8x",
+                multiplier = "10% p.a.",
                 modifier = Modifier.weight(1f)
             )
         }

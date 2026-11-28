@@ -136,11 +136,19 @@ fun BudgetScreen(
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (overallUsage > 100) AlertRed.copy(alpha = 0.15f) else EmeraldGreen.copy(alpha = 0.15f)
+                                color = when {
+                                    totalBudgetLimit <= 0 -> MaterialTheme.colorScheme.surfaceVariant
+                                    overallUsage > 100 -> AlertRed.copy(alpha = 0.15f)
+                                    else -> EmeraldGreen.copy(alpha = 0.15f)
+                                }
                             ) {
                                 Text(
-                                    text = "$overallUsage% Allocated",
-                                    color = if (overallUsage > 100) AlertRed else EmeraldGreen,
+                                    text = if (totalBudgetLimit > 0) "$overallUsage% Used" else "No Limits Set",
+                                    color = when {
+                                        totalBudgetLimit <= 0 -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        overallUsage > 100 -> AlertRed
+                                        else -> EmeraldGreen
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
@@ -208,34 +216,43 @@ fun BudgetScreen(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                        Text(
-                            text = "Based on your income of ${CurrencyFormatter.formatINR(monthlyIncome)}, here is the recommended baseline allocation:",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (monthlyIncome > 0.0) {
+                            Text(
+                                text = "Based on your income of ${CurrencyFormatter.formatINR(monthlyIncome)}, here is the recommended baseline allocation:",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             )
-                        )
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            GuidelinePill(
-                                label = "Needs (50%)",
-                                amount = guideline50_30_20.needs,
-                                color = Indigo600,
-                                modifier = Modifier.weight(1f)
-                            )
-                            GuidelinePill(
-                                label = "Wants (30%)",
-                                amount = guideline50_30_20.wants,
-                                color = Color(0xFFF59E0B),
-                                modifier = Modifier.weight(1f)
-                            )
-                            GuidelinePill(
-                                label = "Savings (20%)",
-                                amount = guideline50_30_20.savings,
-                                color = EmeraldGreen,
-                                modifier = Modifier.weight(1f)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                GuidelinePill(
+                                    label = "Needs (50%)",
+                                    amount = guideline50_30_20.needs,
+                                    color = Indigo600,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GuidelinePill(
+                                    label = "Wants (30%)",
+                                    amount = guideline50_30_20.wants,
+                                    color = Color(0xFFF59E0B),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                GuidelinePill(
+                                    label = "Savings (20%)",
+                                    amount = guideline50_30_20.savings,
+                                    color = EmeraldGreen,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Add your monthly income in Profile or log an Income transaction to view personalized 50/30/20 guidelines.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             )
                         }
                     }

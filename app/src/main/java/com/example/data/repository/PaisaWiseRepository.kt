@@ -1,9 +1,11 @@
 package com.example.data.repository
 
+import android.content.SharedPreferences
 import com.example.data.local.BudgetDao
 import com.example.data.local.FamilyDao
 import com.example.data.local.SavingsGoalDao
 import com.example.data.local.TransactionDao
+import com.example.data.local.UserDao
 import com.example.data.model.BudgetEntity
 import com.example.data.model.Category
 import com.example.data.model.FamilyBudgetEntity
@@ -11,142 +13,333 @@ import com.example.data.model.FamilyExpenseEntity
 import com.example.data.model.FamilyGoalEntity
 import com.example.data.model.FamilyMemberEntity
 import com.example.data.model.FamilyProfile
+import com.example.data.model.FamilyProfileEntity
 import com.example.data.model.PaymentMethod
 import com.example.data.model.ProfessionType
 import com.example.data.model.SavingsGoalEntity
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import com.example.data.model.UserEntity
 import com.example.data.model.UserProfile
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import java.security.MessageDigest
 import java.util.Calendar
 
+sealed class AuthResult {
+    data class Success(val profile: UserProfile) : AuthResult()
+    data class Error(val message: String) : AuthResult()
+}
+
+data class OnboardingMemberDraft(
+    val name: String,
+    val relationship: String,
+    val monthlyIncome: Double
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class PaisaWiseRepository(
     private val transactionDao: TransactionDao,
     private val budgetDao: BudgetDao,
     private val savingsGoalDao: SavingsGoalDao,
-    private val familyDao: FamilyDao
+    private val familyDao: FamilyDao,
+    private val userDao: UserDao,
+    private val prefs: SharedPreferences? = null
 ) {
-    private val _userProfile = MutableStateFlow(
-        UserProfile(
-            name = "Shrusti Kalyanshetti",
-            email = "shrusti@example.com",
-            monthlyIncome = 25000.0,
-            typicalExpenses = 16400.0,
-            currentSavings = 12000.0,
-            financialGoal = "Save money & Build Emergency Fund",
-            usualSavings = 5000.0,
-            preferredCurrency = "INR (₹)",
-            profession = ProfessionType.GENERAL,
-            hasFamilyProfile = true,
-            isDemoUser = true,
-            isOnboarded = true
-        )
+    companion object {
+        const val DEMO_USER_ID = "__demo_user__"
+        private const val KEY_ACTIVE_USER_ID = "active_user_id"
+        private const val KEY_DARK_THEME = "dark_theme"
+    }
+
+    private val _activeUserId = MutableStateFlow<String?>(
+        prefs?.getString(KEY_ACTIVE_USER_ID, null)
     )
-    val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
+    val activeUserId: StateFlow<String?> = _activeUserId.asStateFlow()
 
-    private val _familyProfile = MutableStateFlow(
-        FamilyProfile(
-            familyName = "Sharma Family",
-            memberCount = 4,
-            primaryGoal = "Children's Higher Education",
-            targetMonthlySavings = 10000.0,
-            emergencyFundMonths = 6,
-            emergencyFundTarget = 150000.0,
-            currentEmergencyFund = 65000.0
-        )
+    val isAuthenticated: Flow<Boolean> = _activeUserId.map { it != null }
+
+    private val _isDarkTheme = MutableStateFlow(
+        prefs?.getBoolean(KEY_DARK_THEME, false) ?: false
     )
-    val familyProfile: StateFlow<FamilyProfile> = _familyProfile.asStateFlow()
-
-    private val _isAuthenticated = MutableStateFlow(false)
-    val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
-
-    private val _isDarkTheme = MutableStateFlow(false)
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
-    // Personal Room Streams
-    val allTransactions: Flow<List<TransactionEntity>> = transactionDao.getAllTransactions()
-    val allBudgets: Flow<List<BudgetEntity>> = budgetDao.getAllBudgets()
-    val allGoals: Flow<List<SavingsGoalEntity>> = savingsGoalDao.getAllGoals()
+    // Reactive user-scoped UserProfile
+    val userProfile: Flow<UserProfile> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) {
+            flowOf(UserProfile())
+        } else {
+            userDao.getUserByIdFlow(uid).map { entity ->
+                entity?.toUserProfile() ?: UserProfile()
+            }
+        }
+    }
 
-    // Family Room Streams
-    val allFamilyMembers: Flow<List<FamilyMemberEntity>> = familyDao.getAllMembers()
-    val allFamilyExpenses: Flow<List<FamilyExpenseEntity>> = familyDao.getAllExpenses()
-    val allFamilyBudgets: Flow<List<FamilyBudgetEntity>> = familyDao.getAllBudgets()
-    val allFamilyGoals: Flow<List<FamilyGoalEntity>> = familyDao.getAllGoals()
+    // Reactive user-scoped FamilyProfile
+    val familyProfile: Flow<FamilyProfile> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) {
+            flowOf(FamilyProfile())
+        } else {
+            combine(
+                familyDao.getFamilyProfile(uid),
+                familyDao.getAllMembers(uid)
+            ) { famEntity, members ->
+                famEntity?.toFamilyProfile(members.size)
+                    ?: FamilyProfile(
+                        memberCount = members.size,
+                        isCreated = members.isNotEmpty()
+                    )
+            }
+        }
+    }
+
+    // Personal Room Streams (strictly isolated by activeUserId)
+    val allTransactions: Flow<List<TransactionEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else transactionDao.getAllTransactions(uid)
+    }
+
+    val allBudgets: Flow<List<BudgetEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else budgetDao.getAllBudgets(uid)
+    }
+
+    val allGoals: Flow<List<SavingsGoalEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else savingsGoalDao.getAllGoals(uid)
+    }
+
+    // Family Room Streams (strictly isolated by activeUserId)
+    val allFamilyMembers: Flow<List<FamilyMemberEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else familyDao.getAllMembers(uid)
+    }
+
+    val allFamilyExpenses: Flow<List<FamilyExpenseEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else familyDao.getAllExpenses(uid)
+    }
+
+    val allFamilyBudgets: Flow<List<FamilyBudgetEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else familyDao.getAllBudgets(uid)
+    }
+
+    val allFamilyGoals: Flow<List<FamilyGoalEntity>> = _activeUserId.flatMapLatest { uid ->
+        if (uid == null) flowOf(emptyList()) else familyDao.getAllGoals(uid)
+    }
 
     fun toggleDarkTheme() {
-        _isDarkTheme.value = !_isDarkTheme.value
+        val next = !_isDarkTheme.value
+        _isDarkTheme.value = next
+        prefs?.edit()?.putBoolean(KEY_DARK_THEME, next)?.apply()
     }
 
     fun setDarkTheme(enabled: Boolean) {
         _isDarkTheme.value = enabled
+        prefs?.edit()?.putBoolean(KEY_DARK_THEME, enabled)?.apply()
     }
 
-    fun setAuthenticated(auth: Boolean) {
-        _isAuthenticated.value = auth
+    private fun setSessionUserId(uid: String?) {
+        _activeUserId.value = uid
+        if (uid == null) {
+            prefs?.edit()?.remove(KEY_ACTIVE_USER_ID)?.apply()
+        } else {
+            prefs?.edit()?.putString(KEY_ACTIVE_USER_ID, uid)?.apply()
+        }
     }
 
-    fun updateProfile(profile: UserProfile) {
-        _userProfile.value = profile
+    private fun hashPassword(password: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(password.toByteArray())
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun updateProfession(profession: ProfessionType) {
-        _userProfile.value = _userProfile.value.copy(profession = profession)
+    suspend fun restoreSession(): UserProfile? {
+        val uid = _activeUserId.value ?: return null
+        val user = userDao.getUserById(uid)
+        if (user == null) {
+            setSessionUserId(null)
+            return null
+        }
+        return user.toUserProfile()
     }
 
-    fun updateFamilyProfile(family: FamilyProfile) {
-        _familyProfile.value = family
-    }
+    suspend fun register(
+        name: String,
+        email: String,
+        password: String,
+        income: Double = 0.0,
+        goal: String = ""
+    ): AuthResult {
+        val normalizedEmail = email.trim().lowercase()
+        val trimmedName = name.trim()
+        if (trimmedName.isBlank()) return AuthResult.Error("Please enter your full name.")
+        if (normalizedEmail.isBlank() || !normalizedEmail.contains("@")) {
+            return AuthResult.Error("Please enter a valid email address.")
+        }
+        if (normalizedEmail == DEMO_USER_ID) {
+            return AuthResult.Error("This identifier is reserved.")
+        }
+        if (password.length < 4) {
+            return AuthResult.Error("Password must be at least 4 characters.")
+        }
 
-    fun completeOnboarding(
-        goal: String,
-        income: Double,
-        savings: Double,
-        typicalExpenses: Double = 16400.0,
-        currentSavings: Double = 12000.0,
-        profession: ProfessionType = ProfessionType.GENERAL,
-        createFamily: Boolean = true
-    ) {
-        _userProfile.value = _userProfile.value.copy(
-            financialGoal = goal,
-            monthlyIncome = income,
-            usualSavings = savings,
-            typicalExpenses = typicalExpenses,
-            currentSavings = currentSavings,
-            profession = profession,
-            hasFamilyProfile = createFamily,
-            isOnboarded = true
-        )
-        _isAuthenticated.value = true
-    }
+        val existing = userDao.getUserById(normalizedEmail)
+        if (existing != null) {
+            return AuthResult.Error("An account with this email already exists. Please login instead.")
+        }
 
-    fun login(email: String, name: String = "Student User") {
-        _userProfile.value = _userProfile.value.copy(
-            email = email,
-            name = name,
+        val user = UserEntity(
+            userId = normalizedEmail,
+            name = trimmedName,
+            email = normalizedEmail,
+            passwordHash = hashPassword(password),
+            monthlyIncome = income.coerceAtLeast(0.0),
+            financialGoal = goal.trim(),
+            hasFamilyProfile = false,
             isDemoUser = false,
-            isOnboarded = true
+            isOnboarded = false
         )
-        _isAuthenticated.value = true
+        userDao.upsertUser(user)
+        setSessionUserId(normalizedEmail)
+        return AuthResult.Success(user.toUserProfile())
     }
 
-    fun register(name: String, email: String, income: Double, goal: String) {
-        _userProfile.value = _userProfile.value.copy(
-            name = name,
-            email = email,
-            monthlyIncome = income,
-            financialGoal = goal,
-            isDemoUser = false,
-            isOnboarded = false // proceed to onboarding
-        )
-        _isAuthenticated.value = true
+    suspend fun login(email: String, password: String): AuthResult {
+        val normalizedEmail = email.trim().lowercase()
+        if (normalizedEmail.isBlank()) {
+            return AuthResult.Error("Please enter your email address.")
+        }
+        if (password.isBlank()) {
+            return AuthResult.Error("Please enter your password.")
+        }
+        val existing = userDao.getUserById(normalizedEmail)
+            ?: return AuthResult.Error("No account found for this email. Please create an account.")
+
+        if (existing.passwordHash != hashPassword(password)) {
+            return AuthResult.Error("Incorrect password. Please try again.")
+        }
+
+        setSessionUserId(normalizedEmail)
+        return AuthResult.Success(existing.toUserProfile())
     }
 
     fun logout() {
-        _isAuthenticated.value = false
+        setSessionUserId(null)
+    }
+
+    suspend fun updateProfile(profile: UserProfile) {
+        val uid = _activeUserId.value ?: return
+        val existing = userDao.getUserById(uid) ?: return
+        userDao.upsertUser(
+            existing.copy(
+                name = profile.name,
+                monthlyIncome = profile.monthlyIncome,
+                typicalExpenses = profile.typicalExpenses,
+                currentSavings = profile.currentSavings,
+                financialGoal = profile.financialGoal,
+                usualSavings = profile.usualSavings,
+                monthlyBudget = profile.monthlyBudget,
+                emergencyFundTarget = profile.emergencyFundTarget,
+                preferredCurrency = profile.preferredCurrency,
+                profession = profile.profession.name,
+                hasFamilyProfile = profile.hasFamilyProfile,
+                isOnboarded = profile.isOnboarded
+            )
+        )
+    }
+
+    suspend fun updateProfession(profession: ProfessionType) {
+        val uid = _activeUserId.value ?: return
+        val existing = userDao.getUserById(uid) ?: return
+        userDao.upsertUser(existing.copy(profession = profession.name))
+    }
+
+    suspend fun completeOnboarding(
+        fullName: String,
+        goal: String,
+        income: Double,
+        monthlyBudget: Double,
+        emergencyTarget: Double,
+        familyName: String,
+        initialMembers: List<OnboardingMemberDraft>,
+        profession: ProfessionType = ProfessionType.GENERAL
+    ) {
+        val uid = _activeUserId.value ?: return
+        val existing = userDao.getUserById(uid) ?: return
+
+        val trimmedFamily = familyName.trim()
+        val shouldCreateFamily = trimmedFamily.isNotEmpty() || initialMembers.isNotEmpty()
+
+        userDao.upsertUser(
+            existing.copy(
+                name = fullName.trim().ifBlank { existing.name },
+                financialGoal = goal.trim(),
+                monthlyIncome = income.coerceAtLeast(0.0),
+                monthlyBudget = monthlyBudget.coerceAtLeast(0.0),
+                emergencyFundTarget = emergencyTarget.coerceAtLeast(0.0),
+                profession = profession.name,
+                hasFamilyProfile = shouldCreateFamily,
+                isOnboarded = true
+            )
+        )
+
+        if (shouldCreateFamily) {
+            val resolvedFamilyName = trimmedFamily.ifBlank { "My Family" }
+            familyDao.upsertFamilyProfile(
+                FamilyProfileEntity(
+                    userId = uid,
+                    familyName = resolvedFamilyName,
+                    primaryGoal = goal.trim(),
+                    targetMonthlySavings = 0.0,
+                    emergencyFundMonths = 6,
+                    emergencyFundTarget = emergencyTarget.coerceAtLeast(0.0),
+                    currentEmergencyFund = 0.0,
+                    isCreated = true
+                )
+            )
+            if (initialMembers.isNotEmpty()) {
+                val entities = initialMembers.map { draft ->
+                    FamilyMemberEntity(
+                        userId = uid,
+                        name = draft.name.trim(),
+                        relationship = draft.relationship.trim().ifBlank { "Member" },
+                        ageGroup = "Adult",
+                        monthlyIncome = draft.monthlyIncome.coerceAtLeast(0.0),
+                        contribution = draft.monthlyIncome.coerceAtLeast(0.0),
+                        responsibility = "Shared Household"
+                    )
+                }
+                familyDao.insertMembers(entities)
+            }
+        }
+    }
+
+    suspend fun skipOnboarding() {
+        val uid = _activeUserId.value ?: return
+        val existing = userDao.getUserById(uid) ?: return
+        userDao.upsertUser(existing.copy(isOnboarded = true))
+    }
+
+    suspend fun updateFamilyProfile(family: FamilyProfile) {
+        val uid = _activeUserId.value ?: return
+        familyDao.upsertFamilyProfile(
+            FamilyProfileEntity(
+                userId = uid,
+                familyName = family.familyName.trim(),
+                primaryGoal = family.primaryGoal.trim(),
+                targetMonthlySavings = family.targetMonthlySavings.coerceAtLeast(0.0),
+                emergencyFundMonths = family.emergencyFundMonths.coerceIn(1, 24),
+                emergencyFundTarget = family.emergencyFundTarget.coerceAtLeast(0.0),
+                currentEmergencyFund = family.currentEmergencyFund.coerceAtLeast(0.0),
+                isCreated = family.isCreated || family.familyName.isNotBlank()
+            )
+        )
+        val user = userDao.getUserById(uid)
+        if (user != null && !user.hasFamilyProfile) {
+            userDao.upsertUser(user.copy(hasFamilyProfile = true))
+        }
     }
 
     // === PERSONAL TRANSACTIONS ===
@@ -156,48 +349,60 @@ class PaisaWiseRepository(
         category: Category,
         description: String,
         paymentMethod: PaymentMethod,
-        date: Long = System.currentTimeMillis()
+        date: Long = System.currentTimeMillis(),
+        isEssential: Boolean = true,
+        note: String = ""
     ): Long {
+        val uid = _activeUserId.value ?: return -1L
         return transactionDao.insertTransaction(
             TransactionEntity(
+                userId = uid,
                 amount = amount,
                 type = type.name,
                 category = category.displayName,
                 description = description,
                 paymentMethod = paymentMethod.displayName,
-                date = date
+                date = date,
+                isEssential = isEssential,
+                note = note
             )
         )
     }
 
     suspend fun updateTransaction(transaction: TransactionEntity) {
-        transactionDao.updateTransaction(transaction)
+        val uid = _activeUserId.value ?: return
+        transactionDao.updateTransaction(transaction.copy(userId = uid))
     }
 
     suspend fun deleteTransaction(transaction: TransactionEntity) {
-        transactionDao.deleteTransaction(transaction)
-    }
-
-    suspend fun deleteTransactionById(id: Long) {
-        transactionDao.deleteById(id)
+        val uid = _activeUserId.value ?: return
+        transactionDao.deleteById(transaction.id, uid)
     }
 
     // === PERSONAL BUDGETS ===
     suspend fun setBudget(category: Category, limit: Double) {
-        budgetDao.insertBudget(
-            BudgetEntity(
-                category = category.displayName,
-                monthlyLimit = limit
+        val uid = _activeUserId.value ?: return
+        val existing = budgetDao.getBudgetForCategory(uid, category.displayName)
+        if (existing != null) {
+            budgetDao.updateBudget(existing.copy(monthlyLimit = limit))
+        } else {
+            budgetDao.insertBudget(
+                BudgetEntity(
+                    userId = uid,
+                    category = category.displayName,
+                    monthlyLimit = limit
+                )
             )
-        )
-    }
-
-    suspend fun updateBudget(budget: BudgetEntity) {
-        budgetDao.updateBudget(budget)
+        }
     }
 
     suspend fun deleteBudget(budget: BudgetEntity) {
-        budgetDao.deleteBudget(budget)
+        val uid = _activeUserId.value ?: return
+        if (budget.id != 0L) {
+            budgetDao.deleteById(budget.id, uid)
+        } else {
+            budgetDao.deleteByCategory(uid, budget.category)
+        }
     }
 
     // === PERSONAL GOALS ===
@@ -206,11 +411,13 @@ class PaisaWiseRepository(
         targetAmount: Double,
         currentAmount: Double,
         targetDate: String,
-        category: String = "Gadget",
-        iconEmoji: String = "💻"
+        category: String = "Goal",
+        iconEmoji: String = "🎯"
     ): Long {
+        val uid = _activeUserId.value ?: return -1L
         return savingsGoalDao.insertGoal(
             SavingsGoalEntity(
+                userId = uid,
                 name = name,
                 targetAmount = targetAmount,
                 currentAmount = currentAmount,
@@ -222,18 +429,17 @@ class PaisaWiseRepository(
     }
 
     suspend fun addMoneyToGoal(goal: SavingsGoalEntity, amountToAdd: Double) {
+        val uid = _activeUserId.value ?: return
         val updated = goal.copy(
+            userId = uid,
             currentAmount = (goal.currentAmount + amountToAdd).coerceAtMost(goal.targetAmount)
         )
         savingsGoalDao.updateGoal(updated)
     }
 
-    suspend fun updateSavingsGoal(goal: SavingsGoalEntity) {
-        savingsGoalDao.updateGoal(goal)
-    }
-
     suspend fun deleteSavingsGoal(goal: SavingsGoalEntity) {
-        savingsGoalDao.deleteGoal(goal)
+        val uid = _activeUserId.value ?: return
+        savingsGoalDao.deleteById(goal.id, uid)
     }
 
     // === FAMILY MEMBERS CRUD ===
@@ -245,8 +451,20 @@ class PaisaWiseRepository(
         contribution: Double,
         responsibility: String
     ): Long {
+        val uid = _activeUserId.value ?: return -1L
+        val existingFam = familyDao.getFamilyProfileOnce(uid)
+        if (existingFam == null || !existingFam.isCreated) {
+            familyDao.upsertFamilyProfile(
+                FamilyProfileEntity(
+                    userId = uid,
+                    familyName = "My Family",
+                    isCreated = true
+                )
+            )
+        }
         return familyDao.insertMember(
             FamilyMemberEntity(
+                userId = uid,
                 name = name,
                 relationship = relationship,
                 ageGroup = ageGroup,
@@ -258,11 +476,13 @@ class PaisaWiseRepository(
     }
 
     suspend fun updateFamilyMember(member: FamilyMemberEntity) {
-        familyDao.updateMember(member)
+        val uid = _activeUserId.value ?: return
+        familyDao.updateMember(member.copy(userId = uid))
     }
 
     suspend fun deleteFamilyMember(member: FamilyMemberEntity) {
-        familyDao.deleteMember(member)
+        val uid = _activeUserId.value ?: return
+        familyDao.deleteMemberById(member.id, uid)
     }
 
     // === FAMILY EXPENSES CRUD ===
@@ -276,8 +496,10 @@ class PaisaWiseRepository(
         note: String = "",
         date: Long = System.currentTimeMillis()
     ): Long {
+        val uid = _activeUserId.value ?: return -1L
         return familyDao.insertExpense(
             FamilyExpenseEntity(
+                userId = uid,
                 amount = amount,
                 category = category,
                 paidBy = paidBy,
@@ -290,30 +512,31 @@ class PaisaWiseRepository(
         )
     }
 
-    suspend fun updateFamilyExpense(expense: FamilyExpenseEntity) {
-        familyDao.updateExpense(expense)
-    }
-
     suspend fun deleteFamilyExpense(expense: FamilyExpenseEntity) {
-        familyDao.deleteExpense(expense)
+        val uid = _activeUserId.value ?: return
+        familyDao.deleteExpenseById(expense.id, uid)
     }
 
     // === FAMILY BUDGETS CRUD ===
     suspend fun setFamilyBudget(category: String, limit: Double) {
-        familyDao.insertBudget(
-            FamilyBudgetEntity(
-                category = category,
-                monthlyLimit = limit
+        val uid = _activeUserId.value ?: return
+        val existing = familyDao.getBudgetForCategory(uid, category)
+        if (existing != null) {
+            familyDao.updateBudget(existing.copy(monthlyLimit = limit))
+        } else {
+            familyDao.insertBudget(
+                FamilyBudgetEntity(
+                    userId = uid,
+                    category = category,
+                    monthlyLimit = limit
+                )
             )
-        )
-    }
-
-    suspend fun updateFamilyBudget(budget: FamilyBudgetEntity) {
-        familyDao.updateBudget(budget)
+        }
     }
 
     suspend fun deleteFamilyBudget(budget: FamilyBudgetEntity) {
-        familyDao.deleteBudget(budget)
+        val uid = _activeUserId.value ?: return
+        familyDao.deleteBudgetById(budget.id, uid)
     }
 
     // === FAMILY GOALS CRUD ===
@@ -323,10 +546,12 @@ class PaisaWiseRepository(
         currentAmount: Double,
         targetDate: String,
         monthlyContribution: Double,
-        iconEmoji: String = "🎓"
+        iconEmoji: String = "🎯"
     ): Long {
+        val uid = _activeUserId.value ?: return -1L
         return familyDao.insertGoal(
             FamilyGoalEntity(
+                userId = uid,
                 name = name,
                 targetAmount = targetAmount,
                 currentAmount = currentAmount,
@@ -338,26 +563,32 @@ class PaisaWiseRepository(
     }
 
     suspend fun addMoneyToFamilyGoal(goal: FamilyGoalEntity, amountToAdd: Double) {
+        val uid = _activeUserId.value ?: return
         val updated = goal.copy(
+            userId = uid,
             currentAmount = (goal.currentAmount + amountToAdd).coerceAtMost(goal.targetAmount)
         )
         familyDao.updateGoal(updated)
     }
 
     suspend fun deleteFamilyGoal(goal: FamilyGoalEntity) {
-        familyDao.deleteGoal(goal)
+        val uid = _activeUserId.value ?: return
+        familyDao.deleteGoalById(goal.id, uid)
     }
 
-    // === SEED COMPREHENSIVE DEMO DATA ===
+    // === ISOLATED SAMPLE DEMO MODE (NEVER MIXED INTO REAL USERS) ===
     suspend fun seedDemoData() {
-        // Clear old demo data
-        transactionDao.clearAll()
-        budgetDao.clearAll()
-        savingsGoalDao.clearAll()
-        familyDao.clearMembers()
-        familyDao.clearExpenses()
-        familyDao.clearBudgets()
-        familyDao.clearGoals()
+        val uid = DEMO_USER_ID
+
+        // Clear ONLY demo user's records; real user accounts remain untouched
+        transactionDao.clearForUser(uid)
+        budgetDao.clearForUser(uid)
+        savingsGoalDao.clearForUser(uid)
+        familyDao.clearFamilyProfile(uid)
+        familyDao.clearMembers(uid)
+        familyDao.clearExpenses(uid)
+        familyDao.clearBudgets(uid)
+        familyDao.clearGoals(uid)
 
         val cal = Calendar.getInstance()
         val currentMonth = cal.get(Calendar.MONTH)
@@ -369,359 +600,393 @@ class PaisaWiseRepository(
             return c.timeInMillis
         }
 
-        // 1. Personal Demo User Profile
-        _userProfile.value = UserProfile(
-            name = "Shrusti",
-            email = "shrusti@example.com",
-            monthlyIncome = 25000.0,
-            typicalExpenses = 16400.0,
-            currentSavings = 12000.0,
-            financialGoal = "Save money & Build Emergency Fund",
-            usualSavings = 5000.0,
-            preferredCurrency = "INR (₹)",
-            profession = ProfessionType.GENERAL,
-            hasFamilyProfile = true,
-            isDemoUser = true,
-            isOnboarded = true
+        // 1. Demo User Profile
+        userDao.upsertUser(
+            UserEntity(
+                userId = uid,
+                name = "Demo User",
+                email = "demo@paisawise.app",
+                passwordHash = "",
+                monthlyIncome = 25000.0,
+                typicalExpenses = 13600.0,
+                currentSavings = 12000.0,
+                financialGoal = "Save money & Build Emergency Fund",
+                usualSavings = 5000.0,
+                monthlyBudget = 18000.0,
+                emergencyFundTarget = 50000.0,
+                preferredCurrency = "INR (₹)",
+                profession = ProfessionType.GENERAL.name,
+                hasFamilyProfile = true,
+                isDemoUser = true,
+                isOnboarded = true
+            )
         )
-        _isAuthenticated.value = true
 
-        // 2. Personal Demo Transactions: ₹25k income, ₹16,400 expenses
+        // 2. Demo Personal Transactions
         val demoTransactions = listOf(
             TransactionEntity(
+                userId = uid,
                 amount = 20000.0,
                 type = TransactionType.INCOME.name,
                 category = Category.SALARY.displayName,
-                description = "Monthly College Stipend / Internship Salary",
+                description = "Monthly Stipend / Salary (Sample)",
                 paymentMethod = PaymentMethod.BANK_TRANSFER.displayName,
-                date = getDate(1)
+                date = getDate(1),
+                isEssential = true
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 5000.0,
                 type = TransactionType.INCOME.name,
                 category = Category.FREELANCE.displayName,
-                description = "Web/AI Development Project Milestone",
+                description = "Freelance Project Milestone (Sample)",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(8)
+                date = getDate(8),
+                isEssential = true
             ),
-            // Food ₹3,200
             TransactionEntity(
+                userId = uid,
                 amount = 1800.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.FOOD.displayName,
-                description = "Monthly Groceries & Hostel Mess Stash",
+                description = "Monthly Groceries",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(3)
+                date = getDate(3),
+                isEssential = true
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 850.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.FOOD.displayName,
-                description = "Campus Cafeteria & Coffee with Friends",
+                description = "Coffee & Snacks",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(7)
+                date = getDate(7),
+                isEssential = false
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 550.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.FOOD.displayName,
-                description = "Weekend Dinner on Swiggy",
+                description = "Weekend Takeout",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(12)
+                date = getDate(12),
+                isEssential = false
             ),
-            // Transport ₹1,500
             TransactionEntity(
+                userId = uid,
                 amount = 1000.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.TRANSPORT.displayName,
-                description = "Metro Smart Card Monthly Pass Recharge",
+                description = "Metro Pass Recharge",
                 paymentMethod = PaymentMethod.CARD.displayName,
-                date = getDate(2)
+                date = getDate(2),
+                isEssential = true
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 500.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.TRANSPORT.displayName,
-                description = "Auto Rickshaw Travel to Campus Lab",
+                description = "Auto / Cab Travel",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(9)
+                date = getDate(9),
+                isEssential = true
             ),
-            // Education ₹2,500
             TransactionEntity(
+                userId = uid,
                 amount = 1500.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.EDUCATION.displayName,
-                description = "Semester 3 CSE Core Textbooks & Lab Kits",
+                description = "Textbooks & Study Materials",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(4)
+                date = getDate(4),
+                isEssential = true
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 1000.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.EDUCATION.displayName,
-                description = "AI/ML Online Certification Access",
+                description = "Online Course Subscription",
                 paymentMethod = PaymentMethod.CARD.displayName,
-                date = getDate(11)
+                date = getDate(11),
+                isEssential = true
             ),
-            // Shopping ₹2,000
             TransactionEntity(
+                userId = uid,
                 amount = 1450.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.SHOPPING.displayName,
-                description = "College Casuals & Sneakers at Zudio",
+                description = "Casual Apparel",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(6)
+                date = getDate(6),
+                isEssential = false
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 550.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.SHOPPING.displayName,
-                description = "USB-C Hub & Coding Notebooks",
+                description = "Accessories & Stationery",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(14)
+                date = getDate(14),
+                isEssential = false
             ),
-            // Bills ₹2,200
             TransactionEntity(
+                userId = uid,
                 amount = 1200.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.BILLS.displayName,
-                description = "Airtel Fiber Broadband & Mobile Recharge",
+                description = "Broadband & Mobile Plan",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(5)
+                date = getDate(5),
+                isEssential = true
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 1000.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.BILLS.displayName,
-                description = "Hostel Electricity & Maintenance Share",
+                description = "Electricity & Utilities",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(10)
+                date = getDate(10),
+                isEssential = true
             ),
-            // Entertainment ₹1,200
             TransactionEntity(
+                userId = uid,
                 amount = 750.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.ENTERTAINMENT.displayName,
-                description = "IMAX Movie Night with Batchmates",
+                description = "Movie Tickets",
                 paymentMethod = PaymentMethod.UPI.displayName,
-                date = getDate(13)
+                date = getDate(13),
+                isEssential = false
             ),
             TransactionEntity(
+                userId = uid,
                 amount = 450.0,
                 type = TransactionType.EXPENSE.name,
                 category = Category.ENTERTAINMENT.displayName,
-                description = "Spotify Student & YouTube Premium Subscription",
+                description = "Music & Streaming Plan",
                 paymentMethod = PaymentMethod.CARD.displayName,
-                date = getDate(15)
+                date = getDate(15),
+                isEssential = false
             )
         )
         transactionDao.insertAll(demoTransactions)
 
-        // 3. Personal Category Budgets
-        val demoBudgets = listOf(
-            BudgetEntity(category = Category.FOOD.displayName, monthlyLimit = 4000.0),
-            BudgetEntity(category = Category.TRANSPORT.displayName, monthlyLimit = 2000.0),
-            BudgetEntity(category = Category.EDUCATION.displayName, monthlyLimit = 3000.0),
-            BudgetEntity(category = Category.SHOPPING.displayName, monthlyLimit = 2500.0),
-            BudgetEntity(category = Category.BILLS.displayName, monthlyLimit = 2500.0),
-            BudgetEntity(category = Category.ENTERTAINMENT.displayName, monthlyLimit = 1500.0)
-        )
-        budgetDao.insertAll(demoBudgets)
-
-        // 4. Personal Savings Goals
-        val demoGoals = listOf(
-            SavingsGoalEntity(
-                name = "New Coding Laptop (M-Series / RTX)",
-                targetAmount = 70000.0,
-                currentAmount = 25000.0,
-                targetDate = "June 2027",
-                category = "Gadget",
-                iconEmoji = "💻"
-            ),
-            SavingsGoalEntity(
-                name = "Emergency Buffer Fund",
-                targetAmount = 30000.0,
-                currentAmount = 12000.0,
-                targetDate = "December 2026",
-                category = "Security",
-                iconEmoji = "🛡️"
+        // 3. Demo Category Budgets
+        budgetDao.insertAll(
+            listOf(
+                BudgetEntity(userId = uid, category = Category.FOOD.displayName, monthlyLimit = 4000.0),
+                BudgetEntity(userId = uid, category = Category.TRANSPORT.displayName, monthlyLimit = 2000.0),
+                BudgetEntity(userId = uid, category = Category.EDUCATION.displayName, monthlyLimit = 3000.0),
+                BudgetEntity(userId = uid, category = Category.SHOPPING.displayName, monthlyLimit = 2500.0),
+                BudgetEntity(userId = uid, category = Category.BILLS.displayName, monthlyLimit = 2500.0),
+                BudgetEntity(userId = uid, category = Category.ENTERTAINMENT.displayName, monthlyLimit = 1500.0)
             )
         )
-        savingsGoalDao.insertAll(demoGoals)
 
-        // 5. Family Profile: Sharma Family (₹50k income, 4 members)
-        _familyProfile.value = FamilyProfile(
-            familyName = "Sharma Family",
-            memberCount = 4,
-            primaryGoal = "Children's Higher Education",
-            targetMonthlySavings = 10000.0,
-            emergencyFundMonths = 6,
-            emergencyFundTarget = 150000.0,
-            currentEmergencyFund = 65000.0
-        )
-
-        // 6. Family Members
-        val demoFamilyMembers = listOf(
-            FamilyMemberEntity(
-                name = "Rajesh Sharma",
-                relationship = "Father / Primary Earner",
-                ageGroup = "Adult (44)",
-                monthlyIncome = 30000.0,
-                contribution = 25000.0,
-                responsibility = "Housing Rent, Electricity, Transportation"
-            ),
-            FamilyMemberEntity(
-                name = "Pooja Sharma",
-                relationship = "Mother / Co-Earner",
-                ageGroup = "Adult (41)",
-                monthlyIncome = 15000.0,
-                contribution = 12000.0,
-                responsibility = "Groceries, Children's Education & Healthcare"
-            ),
-            FamilyMemberEntity(
-                name = "Aarav Sharma",
-                relationship = "Elder Son (College)",
-                ageGroup = "Young Adult (19)",
-                monthlyIncome = 5000.0,
-                contribution = 3000.0,
-                responsibility = "Internet/Broadband & Academic Books"
-            ),
-            FamilyMemberEntity(
-                name = "Ananya Sharma",
-                relationship = "Daughter (School)",
-                ageGroup = "Child (14)",
-                monthlyIncome = 0.0,
-                contribution = 0.0,
-                responsibility = "Schooling & Savings Habit"
+        // 4. Demo Personal Goals
+        savingsGoalDao.insertAll(
+            listOf(
+                SavingsGoalEntity(
+                    userId = uid,
+                    name = "Workstation Laptop",
+                    targetAmount = 70000.0,
+                    currentAmount = 25000.0,
+                    targetDate = "June 2027",
+                    category = "Gadget",
+                    iconEmoji = "💻"
+                ),
+                SavingsGoalEntity(
+                    userId = uid,
+                    name = "Emergency Buffer Fund",
+                    targetAmount = 30000.0,
+                    currentAmount = 12000.0,
+                    targetDate = "December 2026",
+                    category = "Security",
+                    iconEmoji = "🛡️"
+                )
             )
         )
-        familyDao.insertMembers(demoFamilyMembers)
 
-        // 7. Family Expenses (Total ~ ₹30,000)
-        val demoFamilyExpenses = listOf(
-            FamilyExpenseEntity(
-                amount = 10000.0,
-                category = "Housing / Rent",
-                paidBy = "Rajesh Sharma",
-                familyMember = "All Household",
-                paymentMethod = "Bank Transfer",
-                isEssential = true,
-                note = "Monthly apartment rent paid to landlord",
-                date = getDate(1)
-            ),
-            FamilyExpenseEntity(
-                amount = 5800.0,
-                category = "Groceries",
-                paidBy = "Pooja Sharma",
-                familyMember = "All Household",
-                paymentMethod = "UPI",
-                isEssential = true,
-                note = "Monthly grains, pulses, dairy & vegetables from DMart",
-                date = getDate(4)
-            ),
-            FamilyExpenseEntity(
-                amount = 2200.0,
-                category = "Electricity & Water",
-                paidBy = "Rajesh Sharma",
-                familyMember = "All Household",
-                paymentMethod = "UPI",
-                isEssential = true,
-                note = "BESCOM state electricity bill & water dues",
-                date = getDate(7)
-            ),
-            FamilyExpenseEntity(
-                amount = 4500.0,
-                category = "Education",
-                paidBy = "Pooja Sharma",
-                familyMember = "Ananya & Aarav",
-                paymentMethod = "UPI",
-                isEssential = true,
-                note = "Quarterly tuition fee & exam coaching materials",
-                date = getDate(10)
-            ),
-            FamilyExpenseEntity(
-                amount = 1800.0,
-                category = "Healthcare",
-                paidBy = "Pooja Sharma",
-                familyMember = "Grandparents & Family",
-                paymentMethod = "Card",
-                isEssential = true,
-                note = "Monthly routine diabetic medicines & health check",
-                date = getDate(12)
-            ),
-            FamilyExpenseEntity(
-                amount = 2500.0,
-                category = "Transportation",
-                paidBy = "Rajesh Sharma",
-                familyMember = "Rajesh",
-                paymentMethod = "UPI",
-                isEssential = true,
-                note = "Two-wheeler fuel & metro smart card recharges",
-                date = getDate(14)
-            ),
-            FamilyExpenseEntity(
-                amount = 1200.0,
-                category = "Communication",
-                paidBy = "Aarav Sharma",
-                familyMember = "All Household",
-                paymentMethod = "UPI",
-                isEssential = true,
-                note = "Fiber broadband unlimited connection for family study",
-                date = getDate(16)
-            ),
-            FamilyExpenseEntity(
-                amount = 2000.0,
-                category = "Family Events & Dining",
-                paidBy = "Rajesh Sharma",
-                familyMember = "All Household",
-                paymentMethod = "UPI",
-                isEssential = false,
-                note = "Weekend family dinner celebration & sweets",
-                date = getDate(18)
+        // 5. Demo Family Profile
+        familyDao.upsertFamilyProfile(
+            FamilyProfileEntity(
+                userId = uid,
+                familyName = "Sample Household (Demo)",
+                primaryGoal = "Higher Education Fund",
+                targetMonthlySavings = 10000.0,
+                emergencyFundMonths = 6,
+                emergencyFundTarget = 150000.0,
+                currentEmergencyFund = 65000.0,
+                isCreated = true
             )
         )
-        familyDao.insertExpenses(demoFamilyExpenses)
 
-        // 8. Family Budgets (with Groceries reaching 83% warning state as prompt specifies)
-        val demoFamilyBudgets = listOf(
-            FamilyBudgetEntity(category = "Housing / Rent", monthlyLimit = 10000.0),
-            FamilyBudgetEntity(category = "Groceries", monthlyLimit = 7000.0), // ₹5,800 spent -> 83% warning!
-            FamilyBudgetEntity(category = "Education", monthlyLimit = 5000.0), // ₹4,500 spent -> 90%
-            FamilyBudgetEntity(category = "Electricity & Water", monthlyLimit = 3000.0),
-            FamilyBudgetEntity(category = "Healthcare", monthlyLimit = 2500.0),
-            FamilyBudgetEntity(category = "Transportation", monthlyLimit = 3000.0),
-            FamilyBudgetEntity(category = "Communication", monthlyLimit = 1500.0),
-            FamilyBudgetEntity(category = "Family Events & Dining", monthlyLimit = 3000.0)
-        )
-        familyDao.insertBudgets(demoFamilyBudgets)
-
-        // 9. Family Savings Goals (Children's Education ₹2L / ₹5L as prompt specifies)
-        val demoFamilyGoals = listOf(
-            FamilyGoalEntity(
-                name = "Children's Higher Education",
-                targetAmount = 500000.0,
-                currentAmount = 200000.0, // 40% complete
-                targetDate = "May 2028",
-                monthlyContribution = 5000.0,
-                iconEmoji = "🎓"
-            ),
-            FamilyGoalEntity(
-                name = "Family Emergency Shield",
-                targetAmount = 150000.0,
-                currentAmount = 65000.0, // 43% complete
-                targetDate = "December 2027",
-                monthlyContribution = 3000.0,
-                iconEmoji = "🛡️"
-            ),
-            FamilyGoalEntity(
-                name = "Home Renovation & Solar System",
-                targetAmount = 100000.0,
-                currentAmount = 30000.0,
-                targetDate = "October 2027",
-                monthlyContribution = 2000.0,
-                iconEmoji = "🏠"
+        familyDao.insertMembers(
+            listOf(
+                FamilyMemberEntity(
+                    userId = uid,
+                    name = "Primary Earner (Demo)",
+                    relationship = "Parent",
+                    ageGroup = "Adult",
+                    monthlyIncome = 30000.0,
+                    contribution = 25000.0,
+                    responsibility = "Housing & Utilities"
+                ),
+                FamilyMemberEntity(
+                    userId = uid,
+                    name = "Co-Earner (Demo)",
+                    relationship = "Parent",
+                    ageGroup = "Adult",
+                    monthlyIncome = 15000.0,
+                    contribution = 12000.0,
+                    responsibility = "Groceries & Education"
+                ),
+                FamilyMemberEntity(
+                    userId = uid,
+                    name = "Student Member (Demo)",
+                    relationship = "Child",
+                    ageGroup = "Young Adult",
+                    monthlyIncome = 5000.0,
+                    contribution = 3000.0,
+                    responsibility = "Internet & Books"
+                )
             )
         )
-        familyDao.insertGoals(demoFamilyGoals)
+
+        familyDao.insertExpenses(
+            listOf(
+                FamilyExpenseEntity(
+                    userId = uid,
+                    amount = 10000.0,
+                    category = "Housing / Rent",
+                    paidBy = "Primary Earner (Demo)",
+                    familyMember = "Household",
+                    paymentMethod = "Bank Transfer",
+                    isEssential = true,
+                    note = "Monthly apartment rent",
+                    date = getDate(1)
+                ),
+                FamilyExpenseEntity(
+                    userId = uid,
+                    amount = 5800.0,
+                    category = "Groceries",
+                    paidBy = "Co-Earner (Demo)",
+                    familyMember = "Household",
+                    paymentMethod = "UPI",
+                    isEssential = true,
+                    note = "Monthly groceries",
+                    date = getDate(4)
+                ),
+                FamilyExpenseEntity(
+                    userId = uid,
+                    amount = 2200.0,
+                    category = "Electricity & Water",
+                    paidBy = "Primary Earner (Demo)",
+                    familyMember = "Household",
+                    paymentMethod = "UPI",
+                    isEssential = true,
+                    note = "Utility bills",
+                    date = getDate(7)
+                ),
+                FamilyExpenseEntity(
+                    userId = uid,
+                    amount = 4500.0,
+                    category = "Education",
+                    paidBy = "Co-Earner (Demo)",
+                    familyMember = "Student Member (Demo)",
+                    paymentMethod = "UPI",
+                    isEssential = true,
+                    note = "Tuition & study materials",
+                    date = getDate(10)
+                ),
+                FamilyExpenseEntity(
+                    userId = uid,
+                    amount = 2000.0,
+                    category = "Family Events & Dining",
+                    paidBy = "Primary Earner (Demo)",
+                    familyMember = "Household",
+                    paymentMethod = "UPI",
+                    isEssential = false,
+                    note = "Weekend family dinner",
+                    date = getDate(18)
+                )
+            )
+        )
+
+        familyDao.insertBudgets(
+            listOf(
+                FamilyBudgetEntity(userId = uid, category = "Housing / Rent", monthlyLimit = 10000.0),
+                FamilyBudgetEntity(userId = uid, category = "Groceries", monthlyLimit = 7000.0),
+                FamilyBudgetEntity(userId = uid, category = "Education", monthlyLimit = 5000.0),
+                FamilyBudgetEntity(userId = uid, category = "Electricity & Water", monthlyLimit = 3000.0),
+                FamilyBudgetEntity(userId = uid, category = "Family Events & Dining", monthlyLimit = 3000.0)
+            )
+        )
+
+        familyDao.insertGoals(
+            listOf(
+                FamilyGoalEntity(
+                    userId = uid,
+                    name = "Higher Education Fund (Demo)",
+                    targetAmount = 500000.0,
+                    currentAmount = 200000.0,
+                    targetDate = "May 2028",
+                    monthlyContribution = 5000.0,
+                    iconEmoji = "🎓"
+                ),
+                FamilyGoalEntity(
+                    userId = uid,
+                    name = "Family Emergency Shield (Demo)",
+                    targetAmount = 150000.0,
+                    currentAmount = 65000.0,
+                    targetDate = "December 2027",
+                    monthlyContribution = 3000.0,
+                    iconEmoji = "🛡️"
+                )
+            )
+        )
+
+        // Activate demo session last so streams pick up populated data
+        setSessionUserId(uid)
+    }
+
+    private fun UserEntity.toUserProfile(): UserProfile {
+        val prof = ProfessionType.entries.find { it.name == profession } ?: ProfessionType.GENERAL
+        return UserProfile(
+            userId = userId,
+            name = name,
+            email = email,
+            monthlyIncome = monthlyIncome,
+            typicalExpenses = typicalExpenses,
+            currentSavings = currentSavings,
+            financialGoal = financialGoal,
+            usualSavings = usualSavings,
+            monthlyBudget = monthlyBudget,
+            emergencyFundTarget = emergencyFundTarget,
+            preferredCurrency = preferredCurrency,
+            profession = prof,
+            hasFamilyProfile = hasFamilyProfile,
+            isDemoUser = isDemoUser,
+            isOnboarded = isOnboarded
+        )
+    }
+
+    private fun FamilyProfileEntity.toFamilyProfile(memberCount: Int): FamilyProfile {
+        return FamilyProfile(
+            familyName = familyName,
+            memberCount = memberCount,
+            primaryGoal = primaryGoal,
+            targetMonthlySavings = targetMonthlySavings,
+            emergencyFundMonths = emergencyFundMonths,
+            emergencyFundTarget = emergencyFundTarget,
+            currentEmergencyFund = currentEmergencyFund,
+            isCreated = isCreated
+        )
     }
 }

@@ -158,7 +158,7 @@ fun LandingScreen(
                             )
                         ) {
                             Text(
-                                text = "⚡ Explore Demo (Preloaded Data)",
+                                text = "⚡ Explore Demo Mode (Sample Data)",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                             )
                         }

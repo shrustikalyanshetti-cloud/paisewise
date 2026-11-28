@@ -76,7 +76,16 @@ fun DashboardScreen(
     onNavigateToBudgets: () -> Unit,
     onNavigateToGoals: () -> Unit,
     onOpenMonthlyReport: () -> Unit,
-    onAddTransaction: (amount: Double, type: TransactionType, category: com.example.data.model.Category, desc: String, pay: com.example.data.model.PaymentMethod) -> Unit,
+    onAddTransaction: (
+        amount: Double,
+        type: TransactionType,
+        category: com.example.data.model.Category,
+        desc: String,
+        pay: com.example.data.model.PaymentMethod,
+        date: Long,
+        isEssential: Boolean,
+        note: String
+    ) -> Unit,
     onAddMoneyToGoal: (SavingsGoalEntity, Double) -> Unit,
     onNavigateToFamilyFinance: () -> Unit = {},
     onNavigateToFutureSimulator: () -> Unit = {},
@@ -114,8 +123,9 @@ fun DashboardScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
+                val firstName = profile.name.split(" ").firstOrNull()?.takeIf { it.isNotBlank() } ?: "there"
                 Text(
-                    text = "$greetingTime, ${profile.name.split(" ").firstOrNull() ?: "Friend"} 👋",
+                    text = "$greetingTime, $firstName 👋",
                     style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
                 )
                 Text(
@@ -188,7 +198,7 @@ fun DashboardScreen(
                     iconEmoji = "💼",
                     indicatorColor = EmeraldGreen,
                     modifier = Modifier.weight(1f),
-                    subtitle = "Monthly Total"
+                    subtitle = if (state.totalIncome > 0) "Monthly Total" else "Add income to start"
                 )
                 FinancialMetricCard(
                     title = "Total Expenses",
@@ -196,7 +206,11 @@ fun DashboardScreen(
                     iconEmoji = "💸",
                     indicatorColor = AlertRed,
                     modifier = Modifier.weight(1f),
-                    subtitle = "${(state.totalExpenses / (if (state.totalIncome > 0) state.totalIncome else 1.0) * 100).toInt()}% of income"
+                    subtitle = when {
+                        state.totalIncome > 0 -> "${((state.totalExpenses / state.totalIncome) * 100).toInt()}% of income"
+                        state.totalExpenses > 0 -> "Logged expenses"
+                        else -> "No expenses yet"
+                    }
                 )
             }
 
@@ -218,7 +232,7 @@ fun DashboardScreen(
                     iconEmoji = "🪙",
                     indicatorColor = EmeraldGreen,
                     modifier = Modifier.weight(1f),
-                    subtitle = "${state.savingsRate.toInt()}% savings rate"
+                    subtitle = if (state.totalIncome > 0) "${state.savingsRate.toInt()}% savings rate" else "No income data yet"
                 )
             }
         }
@@ -268,6 +282,7 @@ fun DashboardScreen(
             remainingBudget = state.remainingBudget,
             daysRemaining = state.daysRemaining,
             savingsAmount = state.totalSavings,
+            hasBudgetConfigured = state.hasBudgetConfigured,
             onViewBudgetClick = onNavigateToBudgets
         )
 
@@ -452,13 +467,62 @@ fun DashboardScreen(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
 
-            state.insights.take(3).forEach { insight ->
-                SmartInsightCard(insight = insight)
+            if (state.insights.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Add more information to calculate personalized insights.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            } else {
+                state.insights.take(3).forEach { insight ->
+                    SmartInsightCard(insight = insight)
+                }
             }
         }
 
-        // Savings Goal Preview Card (e.g. Laptop Goal)
-        state.laptopGoal?.let { goal ->
+        // Savings Goal Preview Card
+        val previewGoal = state.laptopGoal
+        if (previewGoal == null) {
+            Card(
+                modifier = Modifier.fillMaxWidth().testTag("dashboard_goal_empty"),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "No savings goals yet",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "Create a target to track your progress.",
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                    TextButton(onClick = onNavigateToGoals) {
+                        Text("+ Create Goal", fontWeight = FontWeight.Bold, color = EmeraldGreen)
+                    }
+                }
+            }
+        } else {
+            val goal = previewGoal
             Card(
                 modifier = Modifier.fillMaxWidth().testTag("dashboard_goal_preview"),
                 shape = RoundedCornerShape(18.dp),
@@ -600,9 +664,10 @@ fun DashboardScreen(
     if (showAddTxDialog) {
         AddEditTransactionDialog(
             initialTransaction = null,
+            initialType = defaultTxType,
             onDismiss = { showAddTxDialog = false },
-            onSave = { amount, type, category, desc, payMethod ->
-                onAddTransaction(amount, type, category, desc, payMethod)
+            onSave = { amount, type, category, desc, payMethod, date, isEssential, note ->
+                onAddTransaction(amount, type, category, desc, payMethod, date, isEssential, note)
                 showAddTxDialog = false
             }
         )

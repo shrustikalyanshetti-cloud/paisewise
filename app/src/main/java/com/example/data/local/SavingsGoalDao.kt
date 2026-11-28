@@ -11,8 +11,8 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SavingsGoalDao {
-    @Query("SELECT * FROM savings_goals")
-    fun getAllGoals(): Flow<List<SavingsGoalEntity>>
+    @Query("SELECT * FROM savings_goals WHERE userId = :userId")
+    fun getAllGoals(userId: String): Flow<List<SavingsGoalEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGoal(goal: SavingsGoalEntity): Long
@@ -26,9 +26,9 @@ interface SavingsGoalDao {
     @Delete
     suspend fun deleteGoal(goal: SavingsGoalEntity)
 
-    @Query("DELETE FROM savings_goals WHERE id = :id")
-    suspend fun deleteById(id: Long)
+    @Query("DELETE FROM savings_goals WHERE id = :id AND userId = :userId")
+    suspend fun deleteById(id: Long, userId: String)
 
-    @Query("DELETE FROM savings_goals")
-    suspend fun clearAll()
+    @Query("DELETE FROM savings_goals WHERE userId = :userId")
+    suspend fun clearForUser(userId: String)
 }

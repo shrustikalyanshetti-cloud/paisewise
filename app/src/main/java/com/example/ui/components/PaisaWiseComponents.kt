@@ -80,6 +80,14 @@ import com.example.data.model.SmartInsight
 import com.example.data.model.SpendingAlert
 import com.example.data.model.TransactionEntity
 import com.example.data.model.TransactionType
+import android.app.DatePickerDialog
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalContext
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import com.example.ui.theme.AlertRed
 import com.example.ui.theme.AlertRedLight
 import com.example.ui.theme.AmberLight
@@ -232,6 +240,7 @@ fun SafeToSpendCard(
     remainingBudget: Double,
     daysRemaining: Int,
     savingsAmount: Double,
+    hasBudgetConfigured: Boolean = true,
     onViewBudgetClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -311,21 +320,45 @@ fun SafeToSpendCard(
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text(
-                            text = CurrencyFormatter.formatINR(dailySafeAmount),
-                            style = MaterialTheme.typography.displayMedium.copy(
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (hasBudgetConfigured) {
+                            Text(
+                                text = CurrencyFormatter.formatINR(dailySafeAmount),
+                                style = MaterialTheme.typography.displayMedium.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
                             )
-                        )
-                        Text(
-                            text = "You can safely spend approximately ${CurrencyFormatter.formatINR(dailySafeAmount)} today while staying on track.",
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.White.copy(alpha = 0.85f)
-                            ),
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
+                            Text(
+                                text = "You can safely spend approximately ${CurrencyFormatter.formatINR(dailySafeAmount)} today while staying on track.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White.copy(alpha = 0.85f)
+                                ),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "Budget Not Set",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            )
+                            Text(
+                                text = "Set a monthly budget to see your daily Safe to Spend allowance.",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White.copy(alpha = 0.85f)
+                                ),
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = onViewBudgetClick,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = EmeraldLight)
+                            ) {
+                                Text("Set Budget →", fontWeight = FontWeight.Bold)
+                            }
+                        }
                     }
                 }
 
@@ -418,17 +451,19 @@ fun FinancialHealthScoreCard(
 
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = when (healthScore.label) {
-                        "Excellent", "Good" -> EmeraldLight
-                        "Fair" -> AmberLight
+                    color = when {
+                        !healthScore.hasEnoughData -> MaterialTheme.colorScheme.surfaceVariant
+                        healthScore.label in listOf("Excellent", "Good") -> EmeraldLight
+                        healthScore.label == "Fair" -> AmberLight
                         else -> AlertRedLight
                     }
                 ) {
                     Text(
                         text = healthScore.label,
-                        color = when (healthScore.label) {
-                            "Excellent", "Good" -> EmeraldGreen
-                            "Fair" -> AmberWarning
+                        color = when {
+                            !healthScore.hasEnoughData -> MaterialTheme.colorScheme.onSurfaceVariant
+                            healthScore.label in listOf("Excellent", "Good") -> EmeraldGreen
+                            healthScore.label == "Fair" -> AmberWarning
                             else -> AlertRed
                         },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -438,6 +473,38 @@ fun FinancialHealthScoreCard(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            if (!healthScore.hasEnoughData) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "-- / 100",
+                            style = MaterialTheme.typography.headlineMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                        Text(
+                            text = "Add more information to calculate this.",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+                        )
+                        Text(
+                            text = healthScore.advice,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        )
+                    }
+                }
+                return@Column
+            }
 
             // Score circular gauge / prominent display
             Row(
@@ -770,6 +837,9 @@ fun TransactionRowItem(
     val isExpense = transaction.type.equals(TransactionType.EXPENSE.name, ignoreCase = true)
     val cat = Category.fromString(transaction.category)
     val payMethod = PaymentMethod.fromString(transaction.paymentMethod)
+    val formattedDate = remember(transaction.date) {
+        SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(transaction.date))
+    }
 
     Card(
         modifier = modifier
@@ -823,6 +893,42 @@ fun TransactionRowItem(
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = formattedDate,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                    if (isExpense) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (transaction.isEssential) Indigo50 else AmberLight.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                text = if (transaction.isEssential) "Essential" else "Non-Essential",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (transaction.isEssential) Indigo600 else AmberWarning,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                if (transaction.note.isNotBlank() && transaction.note != transaction.description) {
+                    Text(
+                        text = transaction.note,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1088,27 +1194,53 @@ fun IncomeExpenseBarChart(
 @Composable
 fun AddEditTransactionDialog(
     initialTransaction: TransactionEntity? = null,
+    initialType: TransactionType = TransactionType.EXPENSE,
     onDismiss: () -> Unit,
-    onSave: (amount: Double, type: TransactionType, category: Category, description: String, paymentMethod: PaymentMethod) -> Unit
+    onSave: (
+        amount: Double,
+        type: TransactionType,
+        category: Category,
+        description: String,
+        paymentMethod: PaymentMethod,
+        date: Long,
+        isEssential: Boolean,
+        note: String
+    ) -> Unit
 ) {
+    val context = LocalContext.current
     var amountText by remember { mutableStateOf(initialTransaction?.amount?.toInt()?.toString() ?: "") }
     var selectedType by remember {
         mutableStateOf(
-            if (initialTransaction?.type == TransactionType.INCOME.name) TransactionType.INCOME else TransactionType.EXPENSE
+            if (initialTransaction != null) {
+                if (initialTransaction.type.equals(TransactionType.INCOME.name, ignoreCase = true)) {
+                    TransactionType.INCOME
+                } else {
+                    TransactionType.EXPENSE
+                }
+            } else {
+                initialType
+            }
         )
     }
     var selectedCategory by remember {
         mutableStateOf(
-            if (initialTransaction != null) Category.fromString(initialTransaction.category) else Category.FOOD
+            if (initialTransaction != null) Category.fromString(initialTransaction.category)
+            else if (initialType == TransactionType.INCOME) Category.SALARY
+            else Category.FOOD
         )
     }
     var descriptionText by remember { mutableStateOf(initialTransaction?.description ?: "") }
+    var noteText by remember { mutableStateOf(initialTransaction?.note ?: "") }
     var selectedPayment by remember {
         mutableStateOf(
             if (initialTransaction != null) PaymentMethod.fromString(initialTransaction.paymentMethod) else PaymentMethod.UPI
         )
     }
+    var selectedDate by remember { mutableStateOf(initialTransaction?.date ?: System.currentTimeMillis()) }
+    var isEssential by remember { mutableStateOf(initialTransaction?.isEssential ?: true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val dateFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1120,7 +1252,9 @@ fun AddEditTransactionDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Type Switcher Tabs
@@ -1159,20 +1293,10 @@ fun AddEditTransactionDialog(
                         errorMessage = null
                     },
                     label = { Text("Amount (₹)") },
-                    placeholder = { Text("e.g. 500") },
+                    placeholder = { Text("e.g. 850") },
                     leadingIcon = { Text("₹", fontWeight = FontWeight.Bold) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().testTag("tx_amount_input"),
-                    singleLine = true
-                )
-
-                // Description Field
-                OutlinedTextField(
-                    value = descriptionText,
-                    onValueChange = { descriptionText = it },
-                    label = { Text("Description") },
-                    placeholder = { Text("e.g. Campus Cafeteria, Book purchase") },
-                    modifier = Modifier.fillMaxWidth().testTag("tx_desc_input"),
                     singleLine = true
                 )
 
@@ -1200,6 +1324,50 @@ fun AddEditTransactionDialog(
                     }
                 }
 
+                // Date Selector
+                Text(
+                    text = "Date: ${dateFormatter.format(Date(selectedDate))}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { selectedDate = System.currentTimeMillis() },
+                        label = { Text("Today") }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val c = Calendar.getInstance()
+                            c.add(Calendar.DAY_OF_YEAR, -1)
+                            selectedDate = c.timeInMillis
+                        },
+                        label = { Text("Yesterday") }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            val cal = Calendar.getInstance().apply { timeInMillis = selectedDate }
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, dayOfMonth ->
+                                    val picked = Calendar.getInstance().apply {
+                                        set(year, month, dayOfMonth, 12, 0, 0)
+                                    }
+                                    selectedDate = picked.timeInMillis
+                                },
+                                cal.get(Calendar.YEAR),
+                                cal.get(Calendar.MONTH),
+                                cal.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        },
+                        label = { Text("Pick Date") }
+                    )
+                }
+
                 // Payment Method Chips
                 Text(
                     text = "Payment Method",
@@ -1219,6 +1387,50 @@ fun AddEditTransactionDialog(
                     }
                 }
 
+                // Essential / Non-Essential Toggle (for Expenses)
+                if (selectedType == TransactionType.EXPENSE) {
+                    Text(
+                        text = "Spending Priority",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = isEssential,
+                            onClick = { isEssential = true },
+                            label = { Text("Essential") },
+                            modifier = Modifier.testTag("tx_essential_chip")
+                        )
+                        FilterChip(
+                            selected = !isEssential,
+                            onClick = { isEssential = false },
+                            label = { Text("Non-Essential") },
+                            modifier = Modifier.testTag("tx_non_essential_chip")
+                        )
+                    }
+                }
+
+                // Title / Description & Note Fields
+                OutlinedTextField(
+                    value = descriptionText,
+                    onValueChange = { descriptionText = it },
+                    label = { Text("Description") },
+                    placeholder = { Text("e.g. Groceries, Salary") },
+                    modifier = Modifier.fillMaxWidth().testTag("tx_desc_input"),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = noteText,
+                    onValueChange = { noteText = it },
+                    label = { Text("Note (Optional)") },
+                    placeholder = { Text("Any additional details") },
+                    modifier = Modifier.fillMaxWidth().testTag("tx_note_input"),
+                    singleLine = true
+                )
+
                 if (errorMessage != null) {
                     Text(
                         text = errorMessage ?: "",
@@ -1237,7 +1449,16 @@ fun AddEditTransactionDialog(
                         return@Button
                     }
                     val desc = if (descriptionText.isBlank()) selectedCategory.displayName else descriptionText.trim()
-                    onSave(parsed, selectedType, selectedCategory, desc, selectedPayment)
+                    onSave(
+                        parsed,
+                        selectedType,
+                        selectedCategory,
+                        desc,
+                        selectedPayment,
+                        selectedDate,
+                        isEssential,
+                        noteText.trim()
+                    )
                 },
                 modifier = Modifier.testTag("save_transaction_button")
             ) {

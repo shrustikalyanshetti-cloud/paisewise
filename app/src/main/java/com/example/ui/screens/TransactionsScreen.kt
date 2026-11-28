@@ -68,7 +68,7 @@ fun TransactionsScreen(
     onCategoryFilterChange: (Category?) -> Unit,
     onPaymentFilterChange: (PaymentMethod?) -> Unit,
     onClearFilters: () -> Unit,
-    onAddTransaction: (Double, TransactionType, Category, String, PaymentMethod) -> Unit,
+    onAddTransaction: (Double, TransactionType, Category, String, PaymentMethod, Long, Boolean, String) -> Unit,
     onUpdateTransaction: (TransactionEntity) -> Unit,
     onDeleteTransaction: (TransactionEntity) -> Unit,
     modifier: Modifier = Modifier
@@ -214,13 +214,18 @@ fun TransactionsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("🔍", fontSize = 36.sp)
+                            val hasActiveFilter = selectedType != null || selectedCategory != null || selectedPayment != null || searchQuery.isNotEmpty()
+                            Text("💳", fontSize = 36.sp)
                             Text(
-                                text = "No transactions found",
+                                text = if (hasActiveFilter) "No matching transactions found" else "No transactions yet",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "Try adjusting your filters or search keywords, or add a new transaction.",
+                                text = if (hasActiveFilter) {
+                                    "Try adjusting your filters or search keywords."
+                                } else {
+                                    "Log your first income or expense to start tracking your finances."
+                                },
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -259,8 +264,8 @@ fun TransactionsScreen(
         AddEditTransactionDialog(
             initialTransaction = null,
             onDismiss = { showAddDialog = false },
-            onSave = { amount, type, category, desc, pay ->
-                onAddTransaction(amount, type, category, desc, pay)
+            onSave = { amount, type, category, desc, pay, date, isEssential, note ->
+                onAddTransaction(amount, type, category, desc, pay, date, isEssential, note)
                 showAddDialog = false
             }
         )
@@ -271,14 +276,17 @@ fun TransactionsScreen(
         AddEditTransactionDialog(
             initialTransaction = tx,
             onDismiss = { editingTransaction = null },
-            onSave = { amount, type, category, desc, pay ->
+            onSave = { amount, type, category, desc, pay, date, isEssential, note ->
                 onUpdateTransaction(
                     tx.copy(
                         amount = amount,
                         type = type.name,
                         category = category.displayName,
                         description = desc,
-                        paymentMethod = pay.displayName
+                        paymentMethod = pay.displayName,
+                        date = date,
+                        isEssential = isEssential,
+                        note = note
                     )
                 )
                 editingTransaction = null

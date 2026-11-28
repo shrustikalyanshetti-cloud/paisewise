@@ -66,6 +66,8 @@ fun ProfileScreen(
     onToggleTheme: () -> Unit,
     onUpdateProfile: (UserProfile) -> Unit,
     onResetDemoData: () -> Unit,
+    onEnterDemoMode: () -> Unit = {},
+    onExitDemoMode: () -> Unit = {},
     onLogout: () -> Unit,
     onUpdateProfession: (ProfessionType) -> Unit = {},
     modifier: Modifier = Modifier
@@ -187,7 +189,7 @@ fun ProfileScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Primary Goal: ${profile.financialGoal}",
+                    text = "Primary Goal: ${profile.financialGoal.ifBlank { "Not set yet" }}",
                     style = MaterialTheme.typography.bodySmall.copy(
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Medium
@@ -361,7 +363,7 @@ fun ProfileScreen(
             }
         }
 
-        // Demo Reset & College Project Info Card
+        // Demo Mode Card (strictly isolated from real accounts)
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
@@ -376,27 +378,46 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Academic Mini Project Info",
+                    text = if (profile.isDemoUser) "Sample Data – Demo Mode" else "Demo Mode",
                     style = MaterialTheme.typography.titleSmall.copy(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
                 )
                 Text(
-                    text = "PaisaWise – Smart Financial Literacy & Budget Planner\nDesigned for 3rd-semester CSE/AI-ML project demonstration to bridge financial literacy for students and public.",
+                    text = if (profile.isDemoUser) {
+                        "You are viewing isolated sample data. Reset demo records or exit back to sign in with a personal account."
+                    } else {
+                        "Want to preview PaisaWise with sample numbers? Exploring Demo Mode switches to an isolated demo space without modifying your personal data."
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp)
                 )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Button(
-                    onClick = onResetDemoData,
-                    colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
-                    modifier = Modifier.fillMaxWidth().testTag("reset_demo_data_btn")
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Reset Realistic Demo Data", fontWeight = FontWeight.Bold)
+                if (profile.isDemoUser) {
+                    Button(
+                        onClick = onResetDemoData,
+                        colors = ButtonDefaults.buttonColors(containerColor = NavyPrimary),
+                        modifier = Modifier.fillMaxWidth().testTag("reset_demo_data_btn")
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Reset Sample Demo Data", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onExitDemoMode,
+                        modifier = Modifier.fillMaxWidth().testTag("exit_demo_mode_btn")
+                    ) {
+                        Text("Exit Demo Mode", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onEnterDemoMode,
+                        modifier = Modifier.fillMaxWidth().testTag("enter_demo_mode_btn")
+                    ) {
+                        Text("Explore Demo Mode (Sample Data)", fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -422,7 +443,9 @@ fun ProfileScreen(
     // Edit Profile Dialog
     if (showEditDialog) {
         var editName by remember { mutableStateOf(profile.name) }
-        var editIncome by remember { mutableStateOf(profile.monthlyIncome.toInt().toString()) }
+        var editIncome by remember { mutableStateOf(if (profile.monthlyIncome > 0) profile.monthlyIncome.toInt().toString() else "") }
+        var editBudget by remember { mutableStateOf(if (profile.monthlyBudget > 0) profile.monthlyBudget.toInt().toString() else "") }
+        var editSavings by remember { mutableStateOf(if (profile.currentSavings > 0) profile.currentSavings.toInt().toString() else "") }
         var editGoal by remember { mutableStateOf(profile.financialGoal) }
 
         AlertDialog(
@@ -452,6 +475,26 @@ fun ProfileScreen(
                     )
 
                     OutlinedTextField(
+                        value = editBudget,
+                        onValueChange = { editBudget = it.filter { c -> c.isDigit() } },
+                        label = { Text("Monthly Budget Target (₹)") },
+                        leadingIcon = { Text("₹", fontWeight = FontWeight.Bold) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = editSavings,
+                        onValueChange = { editSavings = it.filter { c -> c.isDigit() } },
+                        label = { Text("Current Liquid Savings (₹)") },
+                        leadingIcon = { Text("₹", fontWeight = FontWeight.Bold) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
                         value = editGoal,
                         onValueChange = { editGoal = it },
                         label = { Text("Financial Goal") },
@@ -463,12 +506,16 @@ fun ProfileScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val inc = editIncome.toDoubleOrNull() ?: profile.monthlyIncome
+                        val inc = editIncome.toDoubleOrNull() ?: 0.0
+                        val bud = editBudget.toDoubleOrNull() ?: 0.0
+                        val sav = editSavings.toDoubleOrNull() ?: 0.0
                         onUpdateProfile(
                             profile.copy(
-                                name = editName.ifBlank { profile.name },
+                                name = editName.trim().ifBlank { profile.name },
                                 monthlyIncome = inc,
-                                financialGoal = editGoal.ifBlank { profile.financialGoal }
+                                monthlyBudget = bud,
+                                currentSavings = sav,
+                                financialGoal = editGoal.trim()
                             )
                         )
                         showEditDialog = false

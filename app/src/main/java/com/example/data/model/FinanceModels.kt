@@ -67,18 +67,21 @@ enum class ProfessionType(val title: String, val subtitle: String, val icon: Str
 }
 
 data class UserProfile(
-    val name: String = "Shrusti",
-    val email: String = "shrusti@example.com",
-    val monthlyIncome: Double = 25000.0,
-    val typicalExpenses: Double = 16400.0,
-    val currentSavings: Double = 12000.0,
-    val financialGoal: String = "Save money & Build Emergency Fund",
-    val usualSavings: Double = 5000.0,
+    val userId: String = "",
+    val name: String = "",
+    val email: String = "",
+    val monthlyIncome: Double = 0.0,
+    val typicalExpenses: Double = 0.0,
+    val currentSavings: Double = 0.0,
+    val financialGoal: String = "",
+    val usualSavings: Double = 0.0,
+    val monthlyBudget: Double = 0.0,
+    val emergencyFundTarget: Double = 0.0,
     val preferredCurrency: String = "INR (₹)",
     val profession: ProfessionType = ProfessionType.GENERAL,
-    val hasFamilyProfile: Boolean = true,
-    val isDemoUser: Boolean = true,
-    val isOnboarded: Boolean = true
+    val hasFamilyProfile: Boolean = false,
+    val isDemoUser: Boolean = false,
+    val isOnboarded: Boolean = false
 )
 
 data class BudgetWithSpent(
@@ -103,7 +106,8 @@ data class FinancialHealthScore(
     val budgetScore: Int,
     val expenseScore: Int,
     val emergencyScore: Int,
-    val advice: String
+    val advice: String,
+    val hasEnoughData: Boolean = true
 )
 
 data class SmartInsight(
@@ -166,13 +170,14 @@ data class EducationalArticle(
 // === FAMILY FINANCE MODELS ===
 
 data class FamilyProfile(
-    val familyName: String = "Sharma Family",
-    val memberCount: Int = 4,
-    val primaryGoal: String = "Children's Higher Education",
-    val targetMonthlySavings: Double = 10000.0,
+    val familyName: String = "",
+    val memberCount: Int = 0,
+    val primaryGoal: String = "",
+    val targetMonthlySavings: Double = 0.0,
     val emergencyFundMonths: Int = 6,
-    val emergencyFundTarget: Double = 150000.0,
-    val currentEmergencyFund: Double = 65000.0
+    val emergencyFundTarget: Double = 0.0,
+    val currentEmergencyFund: Double = 0.0,
+    val isCreated: Boolean = false
 )
 
 data class FamilyBudgetWithSpent(
@@ -200,7 +205,8 @@ data class FamilyHealthScore(
     val goalProgressScore: Int,
     val advice: String,
     val positiveAreas: List<String>,
-    val improvementAreas: List<String>
+    val improvementAreas: List<String>,
+    val hasEnoughData: Boolean = true
 )
 
 // === INTELLIGENCE: FUTURE SIMULATOR & WHAT-IF LAB ===
@@ -222,7 +228,8 @@ data class FutureProjectionSummary(
     val emergencyCoverageMonths: Double,
     val resilienceScore: Int,
     val goalAchieved: Boolean,
-    val pathPoints: List<FutureProjectionPoint>
+    val pathPoints: List<FutureProjectionPoint>,
+    val hasEnoughData: Boolean = true
 )
 
 enum class WhatIfScenarioType(val title: String, val subtitle: String, val iconEmoji: String) {
@@ -340,7 +347,8 @@ data class StressTestResult(
     val resilienceStatus: ResilienceStatus,
     val shortfall: Double,
     val explanation: String,
-    val recommendedSteps: List<String>
+    val recommendedSteps: List<String>,
+    val hasEnoughData: Boolean = true
 )
 
 data class DominoNode(

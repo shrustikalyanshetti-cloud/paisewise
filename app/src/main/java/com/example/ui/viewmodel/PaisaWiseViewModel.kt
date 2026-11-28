@@ -5,13 +5,12 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.model.BlindSpot
 import com.example.data.model.BudgetEntity
-import com.example.data.model.BudgetGuideline
 import com.example.data.model.BudgetWithSpent
 import com.example.data.model.Category
+import com.example.data.model.CurrencyFormatter
 import com.example.data.model.DominoScenario
 import com.example.data.model.FamilyBudgetEntity
 import com.example.data.model.FamilyBudgetWithSpent
-import com.example.data.model.CurrencyFormatter
 import com.example.data.model.FamilyExpenseEntity
 import com.example.data.model.FamilyGoalEntity
 import com.example.data.model.FamilyHealthScore
@@ -34,8 +33,10 @@ import com.example.data.model.TransactionType
 import com.example.data.model.UserProfile
 import com.example.data.model.WhatIfComparison
 import com.example.data.model.WhatIfScenarioType
+import com.example.data.repository.AuthResult
 import com.example.data.repository.FinanceCalculators
 import com.example.data.repository.FinancialLiteracyData
+import com.example.data.repository.OnboardingMemberDraft
 import com.example.data.repository.PaisaWiseRepository
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -90,8 +91,18 @@ data class DashboardUiState(
     val savingsRate: Double = 0.0,
     val safeToSpendToday: Double = 0.0,
     val remainingBudget: Double = 0.0,
-    val daysRemaining: Int = 15,
-    val healthScore: FinancialHealthScore = FinancialHealthScore(78, "Good", 85, 75, 70, 60, "Your finances are stable."),
+    val hasBudgetConfigured: Boolean = false,
+    val daysRemaining: Int = FinanceCalculators.getDaysRemainingInMonth(),
+    val healthScore: FinancialHealthScore = FinancialHealthScore(
+        overallScore = 0,
+        label = "Not Enough Data",
+        savingsScore = 0,
+        budgetScore = 0,
+        expenseScore = 0,
+        emergencyScore = 0,
+        advice = "Add your income and expenses to calculate your Financial Health Score.",
+        hasEnoughData = false
+    ),
     val insights: List<SmartInsight> = emptyList(),
     val alerts: List<SpendingAlert> = emptyList(),
     val recentTransactions: List<TransactionEntity> = emptyList(),
@@ -105,17 +116,29 @@ data class FamilyDashboardUiState(
     val expenses: List<FamilyExpenseEntity> = emptyList(),
     val budgets: List<FamilyBudgetEntity> = emptyList(),
     val goals: List<FamilyGoalEntity> = emptyList(),
-    val totalIncome: Double = 50000.0,
-    val totalExpenses: Double = 30000.0,
-    val availableBalance: Double = 20000.0,
-    val familySavings: Double = 20000.0,
-    val essentialExpenses: Double = 28000.0,
-    val nonEssentialExpenses: Double = 2000.0,
-    val essentialPercentage: Int = 93,
+    val totalIncome: Double = 0.0,
+    val totalExpenses: Double = 0.0,
+    val availableBalance: Double = 0.0,
+    val familySavings: Double = 0.0,
+    val essentialExpenses: Double = 0.0,
+    val nonEssentialExpenses: Double = 0.0,
+    val essentialPercentage: Int = 0,
     val expensesByCategory: Map<String, Double> = emptyMap(),
     val expensesByMember: Map<String, Double> = emptyMap(),
     val budgetsWithSpent: List<FamilyBudgetWithSpent> = emptyList(),
-    val healthScore: FamilyHealthScore = FamilyHealthScore(82, "Resilient & Stable", 80, 85, 75, 80, 70, "Your family finances are stable.", emptyList(), emptyList()),
+    val healthScore: FamilyHealthScore = FamilyHealthScore(
+        overallScore = 0,
+        label = "Not Enough Data",
+        budgetScore = 0,
+        savingsStrength = 0,
+        emergencyPreparedness = 0,
+        debtPressureScore = 0,
+        goalProgressScore = 0,
+        advice = "Add family members, income, and expenses to calculate your family's financial health.",
+        positiveAreas = emptyList(),
+        improvementAreas = emptyList(),
+        hasEnoughData = false
+    ),
     val familyInsights: List<String> = emptyList()
 )
 
@@ -124,8 +147,14 @@ class PaisaWiseViewModel(
 ) : ViewModel() {
 
     val userProfile: StateFlow<UserProfile> = repository.userProfile
+        .stateIn(viewModelScope, SharingStarted.Eagerly, UserProfile())
+
     val familyProfile: StateFlow<FamilyProfile> = repository.familyProfile
+        .stateIn(viewModelScope, SharingStarted.Eagerly, FamilyProfile())
+
     val isAuthenticated: StateFlow<Boolean> = repository.isAuthenticated
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     val isDarkTheme: StateFlow<Boolean> = repository.isDarkTheme
 
     // Navigation state with Backstack support
@@ -133,6 +162,10 @@ class PaisaWiseViewModel(
     val currentScreen: StateFlow<Screen> = _currentScreen.asStateFlow()
 
     private val screenBackstack = mutableListOf<Screen>()
+
+    // Auth error state
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
 
     // Toast/Snackbar notifications
     private val _messageEvent = MutableSharedFlow<String>()
@@ -186,6 +219,7 @@ class PaisaWiseViewModel(
             val matchesQuery = query.isBlank() ||
                     tx.description.contains(query, ignoreCase = true) ||
                     tx.category.contains(query, ignoreCase = true) ||
+                    tx.note.contains(query, ignoreCase = true) ||
                     tx.amount.toString().contains(query)
             val matchesType = typeFilter == null || tx.type.equals(typeFilter.name, ignoreCase = true)
             val matchesCat = catFilter == null || tx.category.equals(catFilter.displayName, ignoreCase = true)
@@ -195,21 +229,24 @@ class PaisaWiseViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    // Personal Dashboard aggregated UI state
+    // Personal Dashboard aggregated UI state (computed strictly from logged-in user's data)
     val dashboardState: StateFlow<DashboardUiState> = combine(
         allTransactions,
         allBudgets,
         allGoals,
         userProfile
     ) { transactions, budgets, goals, profile ->
-        val totalIncome = transactions.filter { it.type == TransactionType.INCOME.name }.sumOf { it.amount }
-        val effectiveIncome = if (totalIncome > 0) totalIncome else profile.monthlyIncome
-        val totalExpenses = transactions.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amount }
-        val balance = (effectiveIncome - totalExpenses).coerceAtLeast(0.0)
+        val totalIncomeFromTx = transactions
+            .filter { it.type.equals(TransactionType.INCOME.name, ignoreCase = true) }
+            .sumOf { it.amount }
+        val effectiveIncome = if (totalIncomeFromTx > 0.0) totalIncomeFromTx else profile.monthlyIncome
+        val totalExpenses = transactions
+            .filter { it.type.equals(TransactionType.EXPENSE.name, ignoreCase = true) }
+            .sumOf { it.amount }
+        val balance = effectiveIncome - totalExpenses
 
-        // Calculate Category spent
         val expenseByCategory = transactions
-            .filter { it.type == TransactionType.EXPENSE.name }
+            .filter { it.type.equals(TransactionType.EXPENSE.name, ignoreCase = true) }
             .groupBy { it.category }
             .mapValues { entry -> entry.value.sumOf { it.amount } }
 
@@ -219,20 +256,31 @@ class PaisaWiseViewModel(
             BudgetWithSpent(category = cat, limit = b.monthlyLimit, spent = spent)
         }
 
-        val totalBudget = budgets.sumOf { it.monthlyLimit }.let { if (it > 0) it else effectiveIncome * 0.7 }
-        val remainingBudget = (totalBudget - totalExpenses).coerceAtLeast(0.0)
+        val totalBudget = if (budgets.isNotEmpty()) {
+            budgets.sumOf { it.monthlyLimit }
+        } else {
+            profile.monthlyBudget
+        }
+        val hasBudgetConfigured = totalBudget > 0.0
+        val remainingBudget = if (hasBudgetConfigured) (totalBudget - totalExpenses).coerceAtLeast(0.0) else 0.0
         val daysRemaining = FinanceCalculators.getDaysRemainingInMonth()
-        val safeToSpend = FinanceCalculators.calculateSafeToSpend(totalBudget, totalExpenses, daysRemaining)
+        val safeToSpend = if (hasBudgetConfigured) {
+            FinanceCalculators.calculateSafeToSpend(totalBudget, totalExpenses, daysRemaining)
+        } else {
+            0.0
+        }
 
         val totalSavedInGoals = goals.sumOf { it.currentAmount }
+        val emergencySaved = if (totalSavedInGoals > 0.0) totalSavedInGoals else profile.currentSavings
         val totalSavings = (effectiveIncome - totalExpenses).coerceAtLeast(0.0)
-        val savingsRate = if (effectiveIncome > 0) ((totalSavings / effectiveIncome) * 100.0) else 0.0
+        val savingsRate = if (effectiveIncome > 0.0) ((totalSavings / effectiveIncome) * 100.0) else 0.0
 
         val healthScore = FinanceCalculators.calculateFinancialHealthScore(
             income = effectiveIncome,
             expenses = totalExpenses,
             budgetsWithSpent = budgetsWithSpent,
-            emergencySaved = totalSavedInGoals
+            emergencySaved = emergencySaved,
+            emergencyTargetOverride = profile.emergencyFundTarget
         )
 
         val insights = FinanceCalculators.generateInsights(
@@ -249,7 +297,7 @@ class PaisaWiseViewModel(
             expenses = totalExpenses
         )
 
-        val laptopGoal = goals.find { it.name.contains("Laptop", ignoreCase = true) } ?: goals.firstOrNull()
+        val primaryGoal = goals.firstOrNull()
 
         DashboardUiState(
             totalIncome = effectiveIncome,
@@ -259,17 +307,18 @@ class PaisaWiseViewModel(
             savingsRate = savingsRate,
             safeToSpendToday = safeToSpend,
             remainingBudget = remainingBudget,
+            hasBudgetConfigured = hasBudgetConfigured,
             daysRemaining = daysRemaining,
             healthScore = healthScore,
             insights = insights,
             alerts = alerts,
             recentTransactions = transactions.take(5),
             budgetsWithSpent = budgetsWithSpent,
-            laptopGoal = laptopGoal
+            laptopGoal = primaryGoal
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardUiState())
 
-    // Family Dashboard aggregated UI state
+    // Family Dashboard aggregated UI state (strictly from logged-in user's family records)
     val familyDashboardState: StateFlow<FamilyDashboardUiState> = combine(
         familyProfile,
         allFamilyMembers,
@@ -277,14 +326,18 @@ class PaisaWiseViewModel(
         allFamilyBudgets,
         allFamilyGoals
     ) { famProfile, members, expenses, budgets, goals ->
-        val totalFamilyIncome = if (members.isNotEmpty()) members.sumOf { it.monthlyIncome } else 50000.0
+        val totalFamilyIncome = members.sumOf { it.monthlyIncome }
         val totalFamilyExpenses = expenses.sumOf { it.amount }
         val available = (totalFamilyIncome - totalFamilyExpenses).coerceAtLeast(0.0)
         val familySavings = available
 
         val essentialSum = expenses.filter { it.isEssential }.sumOf { it.amount }
         val nonEssentialSum = expenses.filter { !it.isEssential }.sumOf { it.amount }
-        val essentialPct = if (totalFamilyExpenses > 0) ((essentialSum / totalFamilyExpenses) * 100.0).toInt() else 85
+        val essentialPct = if (totalFamilyExpenses > 0.0) {
+            ((essentialSum / totalFamilyExpenses) * 100.0).toInt()
+        } else {
+            0
+        }
 
         val expensesByCategory = expenses.groupBy { it.category }.mapValues { entry -> entry.value.sumOf { it.amount } }
         val expensesByMember = expenses.groupBy { it.paidBy }.mapValues { entry -> entry.value.sumOf { it.amount } }
@@ -308,11 +361,14 @@ class PaisaWiseViewModel(
         if (topCategory != null) {
             insights.add("${topCategory.key} currently accounts for the largest share of household spending (${CurrencyFormatter.formatINR(topCategory.value)}).")
         }
-        val groceryBudget = budgetsWithSpent.find { it.category.contains("Groceries", true) }
-        if (groceryBudget != null && groceryBudget.usagePercentage >= 80) {
-            insights.add("Groceries have reached ${groceryBudget.usagePercentage.toInt()}% of the monthly family budget.")
+        val exceededBudget = budgetsWithSpent.firstOrNull { it.usagePercentage >= 80 }
+        if (exceededBudget != null) {
+            insights.add("${exceededBudget.category} has reached ${exceededBudget.usagePercentage.toInt()}% of the monthly family budget.")
         }
-        insights.add("Your emergency fund currently covers approximately ${(famProfile.currentEmergencyFund / (essentialSum.coerceAtLeast(20000.0))).toInt()} months of essential expenses.")
+        if (famProfile.currentEmergencyFund > 0.0 && essentialSum > 0.0) {
+            val monthsCovered = (famProfile.currentEmergencyFund / essentialSum)
+            insights.add("Your emergency fund currently covers approximately ${"%.1f".format(monthsCovered)} months of essential expenses.")
+        }
 
         FamilyDashboardUiState(
             familyProfile = famProfile,
@@ -342,20 +398,28 @@ class PaisaWiseViewModel(
     private val _simulatorAge = MutableStateFlow(24)
     val simulatorAge: StateFlow<Int> = _simulatorAge.asStateFlow()
 
-    private val _simulatorMonthlySavings = MutableStateFlow(5000.0)
-    val simulatorMonthlySavings: StateFlow<Double> = _simulatorMonthlySavings.asStateFlow()
+    private val _customSimulatorMonthlySavings = MutableStateFlow<Double?>(null)
+    val simulatorMonthlySavings: StateFlow<Double> = combine(
+        dashboardState,
+        userProfile,
+        _customSimulatorMonthlySavings
+    ) { dash, profile, custom ->
+        custom ?: if (dash.totalSavings > 0.0) dash.totalSavings else profile.usualSavings
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
     val futureProjection: StateFlow<FutureProjectionSummary> = combine(
         dashboardState,
+        userProfile,
         _simulatorHorizon,
         _simulatorAge,
-        _simulatorMonthlySavings
-    ) { dash, horizon, age, savingsRate ->
+        simulatorMonthlySavings
+    ) { dash, profile, horizon, age, savingsRate ->
+        val startingSavings = if (profile.currentSavings > 0.0) profile.currentSavings else dash.totalSavings.coerceAtLeast(0.0)
         FinanceCalculators.calculateFutureProjection(
             currentAge = age,
             monthlyIncome = dash.totalIncome,
             monthlyExpenses = dash.totalExpenses,
-            currentSavings = dash.totalSavings.coerceAtLeast(12000.0),
+            currentSavings = startingSavings,
             monthlySavings = savingsRate,
             horizonYears = horizon
         )
@@ -368,10 +432,12 @@ class PaisaWiseViewModel(
     // What-If Lab comparisons
     val whatIfScenarios: StateFlow<List<WhatIfComparison>> = combine(
         dashboardState,
-        _simulatorMonthlySavings
-    ) { dash, savingsRate ->
+        userProfile,
+        simulatorMonthlySavings
+    ) { dash, profile, savingsRate ->
+        val startingSavings = if (profile.currentSavings > 0.0) profile.currentSavings else dash.totalSavings.coerceAtLeast(0.0)
         FinanceCalculators.calculateWhatIfScenarios(
-            currentSavings = dash.totalSavings.coerceAtLeast(12000.0),
+            currentSavings = startingSavings,
             monthlyIncome = dash.totalIncome,
             monthlyExpenses = dash.totalExpenses,
             monthlySavings = savingsRate
@@ -390,7 +456,7 @@ class PaisaWiseViewModel(
     }
 
     fun setSimulatorMonthlySavings(amount: Double) {
-        _simulatorMonthlySavings.value = amount
+        _customSimulatorMonthlySavings.value = amount
     }
 
     fun selectWhatIfScenario(scenario: WhatIfScenarioType) {
@@ -402,13 +468,14 @@ class PaisaWiseViewModel(
         userProfile,
         allTransactions,
         dashboardState,
-        familyDashboardState
-    ) { profile, txs, dash, famDash ->
+        familyDashboardState,
+        allGoals
+    ) { profile, txs, dash, famDash, goals ->
         FinanceCalculators.detectBlindSpots(
             userProfile = profile,
             transactions = txs,
             budgetsWithSpent = dash.budgetsWithSpent,
-            goals = allGoals.value,
+            goals = goals,
             familyExpenses = famDash.expenses,
             familyIncome = famDash.totalIncome
         )
@@ -421,10 +488,14 @@ class PaisaWiseViewModel(
     val stressTestResult: StateFlow<StressTestResult> = combine(
         dashboardState,
         userProfile,
+        allTransactions,
         _selectedStressScenario
-    ) { dash, profile, scenario ->
-        val essentialMonthly = dash.totalExpenses * 0.75
-        val savings = profile.currentSavings.coerceAtLeast(12000.0)
+    ) { dash, profile, txs, scenario ->
+        val essentialFromTx = txs
+            .filter { it.type.equals(TransactionType.EXPENSE.name, true) && it.isEssential }
+            .sumOf { it.amount }
+        val essentialMonthly = if (essentialFromTx > 0.0) essentialFromTx else dash.totalExpenses * 0.75
+        val savings = if (profile.currentSavings > 0.0) profile.currentSavings else dash.totalSavings.coerceAtLeast(0.0)
         FinanceCalculators.calculateEmergencyStressTest(
             savings = savings,
             essentialMonthlyExpenses = essentialMonthly,
@@ -433,14 +504,30 @@ class PaisaWiseViewModel(
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5000),
-        FinanceCalculators.calculateEmergencyStressTest(12000.0, 12000.0, StressScenario.SALARY_DELAY_1M)
+        FinanceCalculators.calculateEmergencyStressTest(0.0, 0.0, StressScenario.SALARY_DELAY_1M)
     )
 
     fun selectStressScenario(scenario: StressScenario) {
         _selectedStressScenario.value = scenario
     }
 
-    val dominoScenarios: List<DominoScenario> = FinanceCalculators.getDominoScenarios()
+    val dominoScenarios: StateFlow<List<DominoScenario>> = combine(
+        dashboardState,
+        userProfile,
+        allTransactions
+    ) { dash, profile, txs ->
+        val essentialFromTx = txs
+            .filter { it.type.equals(TransactionType.EXPENSE.name, true) && it.isEssential }
+            .sumOf { it.amount }
+        val essentialMonthly = if (essentialFromTx > 0.0) essentialFromTx else dash.totalExpenses * 0.75
+        val savings = if (profile.currentSavings > 0.0) profile.currentSavings else dash.totalSavings.coerceAtLeast(0.0)
+        FinanceCalculators.getDominoScenarios(
+            monthlyIncome = dash.totalIncome,
+            essentialMonthly = essentialMonthly,
+            currentSavings = savings,
+            currentHealthScore = if (dash.healthScore.hasEnoughData) dash.healthScore.overallScore else 0
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _selectedDominoIndex = MutableStateFlow(0)
     val selectedDominoIndex: StateFlow<Int> = _selectedDominoIndex.asStateFlow()
@@ -485,9 +572,14 @@ class PaisaWiseViewModel(
     val isQuizCompleted: StateFlow<Boolean> = _isQuizCompleted.asStateFlow()
 
     init {
-        // Initialize rich demo data on startup
+        // Restore persisted user session if any; never auto-seed demo data into real user space
         viewModelScope.launch {
-            repository.seedDemoData()
+            val restored = repository.restoreSession()
+            _currentScreen.value = when {
+                restored == null -> Screen.LANDING
+                !restored.isOnboarded && !restored.isDemoUser -> Screen.ONBOARDING
+                else -> Screen.DASHBOARD
+            }
         }
     }
 
@@ -517,55 +609,118 @@ class PaisaWiseViewModel(
         }
     }
 
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
     // Auth & Demo flows
     fun continueAsDemoUser() {
         viewModelScope.launch {
             repository.seedDemoData()
+            _customSimulatorMonthlySavings.value = null
+            _authError.value = null
             _currentScreen.value = Screen.DASHBOARD
             screenBackstack.clear()
-            _messageEvent.emit("PaisaWise Demo Loaded! Both Individual & Family data ready.")
+            _messageEvent.emit("Sample Demo Mode loaded. Your real accounts remain separate.")
         }
     }
 
-    fun login(email: String) {
-        repository.login(email)
-        _currentScreen.value = Screen.DASHBOARD
-        screenBackstack.clear()
-        showMessage("Logged in successfully!")
+    fun exitDemoMode() {
+        logout()
     }
 
-    fun register(name: String, email: String, income: Double, goal: String) {
-        repository.register(name, email, income, goal)
-        _currentScreen.value = Screen.ONBOARDING
+    fun login(email: String, password: String) {
+        viewModelScope.launch {
+            when (val result = repository.login(email, password)) {
+                is AuthResult.Error -> {
+                    _authError.value = result.message
+                }
+                is AuthResult.Success -> {
+                    _authError.value = null
+                    _customSimulatorMonthlySavings.value = null
+                    screenBackstack.clear()
+                    _currentScreen.value = if (result.profile.isOnboarded || result.profile.isDemoUser) {
+                        Screen.DASHBOARD
+                    } else {
+                        Screen.ONBOARDING
+                    }
+                    _messageEvent.emit("Welcome back, ${result.profile.name}!")
+                }
+            }
+        }
+    }
+
+    fun register(name: String, email: String, password: String, income: Double, goal: String) {
+        viewModelScope.launch {
+            when (val result = repository.register(name, email, password, income, goal)) {
+                is AuthResult.Error -> {
+                    _authError.value = result.message
+                }
+                is AuthResult.Success -> {
+                    _authError.value = null
+                    _customSimulatorMonthlySavings.value = null
+                    screenBackstack.clear()
+                    _currentScreen.value = Screen.ONBOARDING
+                }
+            }
+        }
     }
 
     fun updateProfile(profile: UserProfile) {
-        repository.updateProfile(profile)
-        showMessage("Profile updated.")
+        viewModelScope.launch {
+            repository.updateProfile(profile)
+            showMessage("Profile updated.")
+        }
     }
 
     fun updateProfession(profession: ProfessionType) {
-        repository.updateProfession(profession)
-        showMessage("Switched mode: ${profession.title}")
+        viewModelScope.launch {
+            repository.updateProfession(profession)
+            showMessage("Switched mode: ${profession.title}")
+        }
     }
 
     fun completeOnboarding(
+        fullName: String,
         goal: String,
         income: Double,
-        savings: Double,
-        typicalExpenses: Double = 16400.0,
-        currentSavings: Double = 12000.0,
-        profession: ProfessionType = ProfessionType.GENERAL,
-        createFamily: Boolean = true
+        monthlyBudget: Double,
+        emergencyTarget: Double,
+        familyName: String,
+        initialMembers: List<OnboardingMemberDraft>,
+        profession: ProfessionType = ProfessionType.GENERAL
     ) {
-        repository.completeOnboarding(goal, income, savings, typicalExpenses, currentSavings, profession, createFamily)
-        _currentScreen.value = Screen.DASHBOARD
-        screenBackstack.clear()
-        showMessage("Profile setup complete! Welcome to PaisaWise.")
+        viewModelScope.launch {
+            repository.completeOnboarding(
+                fullName = fullName,
+                goal = goal,
+                income = income,
+                monthlyBudget = monthlyBudget,
+                emergencyTarget = emergencyTarget,
+                familyName = familyName,
+                initialMembers = initialMembers,
+                profession = profession
+            )
+            _customSimulatorMonthlySavings.value = null
+            screenBackstack.clear()
+            _currentScreen.value = Screen.DASHBOARD
+            showMessage("Your financial space is ready! Welcome to PaisaWise.")
+        }
+    }
+
+    fun skipOnboarding() {
+        viewModelScope.launch {
+            repository.skipOnboarding()
+            _customSimulatorMonthlySavings.value = null
+            screenBackstack.clear()
+            _currentScreen.value = Screen.DASHBOARD
+        }
     }
 
     fun logout() {
         repository.logout()
+        _customSimulatorMonthlySavings.value = null
+        _authError.value = null
         _currentScreen.value = Screen.LANDING
         screenBackstack.clear()
         showMessage("Logged out.")
@@ -574,7 +729,8 @@ class PaisaWiseViewModel(
     fun resetDemoData() {
         viewModelScope.launch {
             repository.seedDemoData()
-            showMessage("All individual and family records reset to realistic demo data!")
+            _customSimulatorMonthlySavings.value = null
+            showMessage("Sample Demo data has been reset.")
         }
     }
 
@@ -584,7 +740,10 @@ class PaisaWiseViewModel(
         type: TransactionType,
         category: Category,
         description: String,
-        paymentMethod: PaymentMethod
+        paymentMethod: PaymentMethod,
+        date: Long = System.currentTimeMillis(),
+        isEssential: Boolean = true,
+        note: String = ""
     ) {
         viewModelScope.launch {
             repository.addTransaction(
@@ -592,7 +751,10 @@ class PaisaWiseViewModel(
                 type = type,
                 category = category,
                 description = description,
-                paymentMethod = paymentMethod
+                paymentMethod = paymentMethod,
+                date = date,
+                isEssential = isEssential,
+                note = note
             )
             showMessage("Transaction added: ${if (type == TransactionType.INCOME) "+" else "-"}₹${amount.toInt()}")
         }
@@ -676,7 +838,7 @@ class PaisaWiseViewModel(
         viewModelScope.launch {
             repository.addMoneyToGoal(goal, amountToAdd)
             val newAmount = goal.currentAmount + amountToAdd
-            val pct = ((newAmount / goal.targetAmount) * 100.0).toInt().coerceAtMost(100)
+            val pct = if (goal.targetAmount > 0) ((newAmount / goal.targetAmount) * 100.0).toInt().coerceAtMost(100) else 100
             showMessage("Added ₹${amountToAdd.toInt()} to ${goal.name}! Progress: $pct% 🚀")
         }
     }
@@ -690,8 +852,10 @@ class PaisaWiseViewModel(
 
     // === FAMILY FINANCE CRUD ===
     fun updateFamilyProfile(profile: FamilyProfile) {
-        repository.updateFamilyProfile(profile)
-        showMessage("Family profile updated.")
+        viewModelScope.launch {
+            repository.updateFamilyProfile(profile)
+            showMessage("Family profile updated.")
+        }
     }
 
     fun addFamilyMember(
@@ -729,10 +893,11 @@ class PaisaWiseViewModel(
         familyMember: String,
         paymentMethod: String,
         isEssential: Boolean,
-        note: String = ""
+        note: String = "",
+        date: Long = System.currentTimeMillis()
     ) {
         viewModelScope.launch {
-            repository.addFamilyExpense(amount, category, paidBy, familyMember, paymentMethod, isEssential, note)
+            repository.addFamilyExpense(amount, category, paidBy, familyMember, paymentMethod, isEssential, note, date)
             showMessage("Family expense of ₹${amount.toInt()} logged ($category)")
         }
     }
@@ -764,7 +929,7 @@ class PaisaWiseViewModel(
         currentAmount: Double,
         targetDate: String,
         monthlyContribution: Double,
-        iconEmoji: String = "🎓"
+        iconEmoji: String = "🎯"
     ) {
         viewModelScope.launch {
             repository.addFamilyGoal(name, targetAmount, currentAmount, targetDate, monthlyContribution, iconEmoji)
@@ -776,7 +941,7 @@ class PaisaWiseViewModel(
         viewModelScope.launch {
             repository.addMoneyToFamilyGoal(goal, amountToAdd)
             val newAmount = goal.currentAmount + amountToAdd
-            val pct = ((newAmount / goal.targetAmount) * 100.0).toInt().coerceAtMost(100)
+            val pct = if (goal.targetAmount > 0) ((newAmount / goal.targetAmount) * 100.0).toInt().coerceAtMost(100) else 100
             showMessage("Added ₹${amountToAdd.toInt()} to ${goal.name}! ($pct%) 🎯")
         }
     }
@@ -826,11 +991,17 @@ class PaisaWiseViewModel(
     // === MONTHLY REPORT ===
     fun generateMonthlyReport(): MonthlyReport {
         val state = dashboardState.value
-        val topCategory = state.budgetsWithSpent.maxByOrNull { it.spent }
+        val txs = allTransactions.value
+        val expenseByCategory = txs
+            .filter { it.type.equals(TransactionType.EXPENSE.name, ignoreCase = true) }
+            .groupBy { it.category }
+            .mapValues { entry -> entry.value.sumOf { it.amount } }
+        val topTxCategory = expenseByCategory.maxByOrNull { it.value }
+
         val nonExceededCount = state.budgetsWithSpent.count { !it.isExceeded }
         val adherenceRate = if (state.budgetsWithSpent.isNotEmpty()) {
             (nonExceededCount.toDouble() / state.budgetsWithSpent.size) * 100.0
-        } else 100.0
+        } else 0.0
 
         return MonthlyReport(
             totalIncome = state.totalIncome,
@@ -838,11 +1009,15 @@ class PaisaWiseViewModel(
             balance = state.currentBalance,
             totalSavings = state.totalSavings,
             savingsRate = state.savingsRate,
-            highestCategory = topCategory?.category?.displayName ?: "Food",
-            highestCategoryAmount = topCategory?.spent ?: 0.0,
+            highestCategory = topTxCategory?.key ?: "None yet",
+            highestCategoryAmount = topTxCategory?.value ?: 0.0,
             healthScore = state.healthScore.overallScore,
             healthLabel = state.healthScore.label,
-            insights = state.insights.map { "${it.title}: ${it.message}" },
+            insights = if (state.insights.isNotEmpty()) {
+                state.insights.map { "${it.title}: ${it.message}" }
+            } else {
+                listOf("Add transactions and budgets to generate personalized monthly insights.")
+            },
             budgetAdherenceRate = adherenceRate
         )
     }

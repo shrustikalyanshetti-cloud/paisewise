@@ -155,8 +155,9 @@ fun PaisaWiseApp(
     // Emergency stress test & domino
     val stressTestResult by viewModel.stressTestResult.collectAsStateWithLifecycle()
     val selectedStressScenario by viewModel.selectedStressScenario.collectAsStateWithLifecycle()
-    val dominoScenarios = viewModel.dominoScenarios
+    val dominoScenarios by viewModel.dominoScenarios.collectAsStateWithLifecycle()
     val selectedDominoIndex by viewModel.selectedDominoIndex.collectAsStateWithLifecycle()
+    val authError by viewModel.authError.collectAsStateWithLifecycle()
 
     // Challenges
     val familyChallenges = viewModel.familyChallenges
@@ -199,21 +200,33 @@ fun PaisaWiseApp(
         }
         Screen.AUTH -> {
             AuthScreen(
-                onLogin = { email -> viewModel.login(email) },
-                onRegister = { name, email, income, goal ->
-                    viewModel.register(name, email, income, goal)
+                onLogin = { email, password -> viewModel.login(email, password) },
+                onRegister = { name, email, password, income, goal ->
+                    viewModel.register(name, email, password, income, goal)
                 },
-                onContinueAsDemo = { viewModel.continueAsDemoUser() }
+                onContinueAsDemo = { viewModel.continueAsDemoUser() },
+                authError = authError,
+                onClearError = { viewModel.clearAuthError() }
             )
             return
         }
         Screen.ONBOARDING -> {
             OnboardingScreen(
+                initialName = userProfile.name,
                 initialIncome = userProfile.monthlyIncome,
-                onComplete = { goal, inc, sav ->
-                    viewModel.completeOnboarding(goal, inc, sav)
+                initialGoal = userProfile.financialGoal,
+                onComplete = { fullName, goal, inc, monthlyBudget, emergencyTarget, familyName, members ->
+                    viewModel.completeOnboarding(
+                        fullName = fullName,
+                        goal = goal,
+                        income = inc,
+                        monthlyBudget = monthlyBudget,
+                        emergencyTarget = emergencyTarget,
+                        familyName = familyName,
+                        initialMembers = members
+                    )
                 },
-                onSkip = { viewModel.navigateTo(Screen.DASHBOARD) }
+                onSkip = { viewModel.skipOnboarding() }
             )
             return
         }
@@ -298,7 +311,13 @@ fun PaisaWiseApp(
                                         )
                                     )
                                     Text(
-                                        text = "Health Score: ${dashboardState.healthScore.overallScore}/100",
+                                        text = if (userProfile.isDemoUser) {
+                                            "Sample Data – Demo Mode"
+                                        } else if (dashboardState.healthScore.hasEnoughData) {
+                                            "Health Score: ${dashboardState.healthScore.overallScore}/100"
+                                        } else {
+                                            "Personal Space"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(color = EmeraldGreen)
                                     )
                                 }
@@ -637,11 +656,52 @@ fun PaisaWiseApp(
                     }
 
                     // Main Content Screen Router
-                    Box(
+                    Column(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
+                        if (userProfile.isDemoUser) {
+                            Surface(
+                                color = Color(0xFFFEF3C7),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("demo_mode_banner")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Sample Data – Demo Mode",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF92400E)
+                                        )
+                                    )
+                                    Text(
+                                        text = "Exit Demo",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFB45309)
+                                        ),
+                                        modifier = Modifier
+                                            .clickable { viewModel.exitDemoMode() }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("exit_demo_banner_btn")
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
                         when (currentScreen) {
                             Screen.DASHBOARD -> {
                                 DashboardScreen(
@@ -651,8 +711,8 @@ fun PaisaWiseApp(
                                     onNavigateToBudgets = { viewModel.navigateTo(Screen.BUDGET) },
                                     onNavigateToGoals = { viewModel.navigateTo(Screen.SAVINGS_GOALS) },
                                     onOpenMonthlyReport = { showMonthlyReportModal = true },
-                                    onAddTransaction = { amount, type, cat, desc, pay ->
-                                        viewModel.addTransaction(amount, type, cat, desc, pay)
+                                    onAddTransaction = { amount, type, cat, desc, pay, date, isEssential, note ->
+                                        viewModel.addTransaction(amount, type, cat, desc, pay, date, isEssential, note)
                                     },
                                     onAddMoneyToGoal = { goal, amt ->
                                         viewModel.addMoneyToGoal(goal, amt)
@@ -677,8 +737,8 @@ fun PaisaWiseApp(
                                     onCategoryFilterChange = { viewModel.setCategoryFilter(it) },
                                     onPaymentFilterChange = { viewModel.setPaymentFilter(it) },
                                     onClearFilters = { viewModel.clearFilters() },
-                                    onAddTransaction = { amt, type, cat, desc, pay ->
-                                        viewModel.addTransaction(amt, type, cat, desc, pay)
+                                    onAddTransaction = { amt, type, cat, desc, pay, date, isEssential, note ->
+                                        viewModel.addTransaction(amt, type, cat, desc, pay, date, isEssential, note)
                                     },
                                     onUpdateTransaction = { viewModel.updateTransaction(it) },
                                     onDeleteTransaction = { viewModel.deleteTransaction(it) }
@@ -729,7 +789,10 @@ fun PaisaWiseApp(
                             Screen.BLIND_SPOTS -> {
                                 BlindSpotsScreen(
                                     blindSpots = blindSpots,
-                                    invisibleMoney = invisibleMoneyReport
+                                    invisibleMoney = invisibleMoneyReport,
+                                    hasUserData = dashboardState.totalIncome > 0.0 ||
+                                        dashboardState.totalExpenses > 0.0 ||
+                                        filteredTransactions.isNotEmpty()
                                 )
                             }
 
@@ -747,7 +810,7 @@ fun PaisaWiseApp(
                             Screen.BUDGET -> {
                                 BudgetScreen(
                                     budgetsWithSpent = dashboardState.budgetsWithSpent,
-                                    monthlyIncome = userProfile.monthlyIncome,
+                                    monthlyIncome = dashboardState.totalIncome,
                                     onSetBudget = { cat, limit ->
                                         viewModel.setBudget(cat, limit)
                                     },
@@ -771,7 +834,7 @@ fun PaisaWiseApp(
                             Screen.ANALYTICS -> {
                                 AnalyticsScreen(
                                     transactions = filteredTransactions,
-                                    monthlyIncome = userProfile.monthlyIncome
+                                    monthlyIncome = dashboardState.totalIncome
                                 )
                             }
 
@@ -810,12 +873,15 @@ fun PaisaWiseApp(
                                     onToggleTheme = { viewModel.toggleTheme() },
                                     onUpdateProfile = { viewModel.updateProfile(it) },
                                     onResetDemoData = { viewModel.resetDemoData() },
+                                    onEnterDemoMode = { viewModel.continueAsDemoUser() },
+                                    onExitDemoMode = { viewModel.exitDemoMode() },
                                     onLogout = { viewModel.logout() },
                                     onUpdateProfession = { viewModel.updateProfession(it) }
                                 )
                             }
 
                             else -> {}
+                        }
                         }
                     }
                 }

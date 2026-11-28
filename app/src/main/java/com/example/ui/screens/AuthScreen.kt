@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,25 +44,28 @@ import com.example.ui.theme.NavyPrimary
 
 @Composable
 fun AuthScreen(
-    onLogin: (email: String) -> Unit,
-    onRegister: (name: String, email: String, income: Double, goal: String) -> Unit,
+    onLogin: (email: String, password: String) -> Unit,
+    onRegister: (name: String, email: String, password: String, income: Double, goal: String) -> Unit,
     onContinueAsDemo: () -> Unit,
+    authError: String? = null,
+    onClearError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(0) } // 0 = Login, 1 = Register
 
-    // Login state
-    var loginEmail by remember { mutableStateOf("student@paisawise.in") }
-    var loginPassword by remember { mutableStateOf("••••••••") }
+    // Login state (never pre-filled with fake credentials)
+    var loginEmail by remember { mutableStateOf("") }
+    var loginPassword by remember { mutableStateOf("") }
 
     // Register state
     var regName by remember { mutableStateOf("") }
     var regEmail by remember { mutableStateOf("") }
     var regPassword by remember { mutableStateOf("") }
-    var regIncome by remember { mutableStateOf("25000") }
-    var regGoal by remember { mutableStateOf("Save money & Build emergency fund") }
+    var regIncome by remember { mutableStateOf("") }
+    var regGoal by remember { mutableStateOf("") }
 
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var localError by remember { mutableStateOf<String?>(null) }
+    val displayError = localError ?: authError
     val scrollState = rememberScrollState()
 
     Column(
@@ -95,7 +96,6 @@ fun AuthScreen(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Tab switcher
                 TabRow(
                     selectedTabIndex = selectedTab,
                     containerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -105,7 +105,8 @@ fun AuthScreen(
                         selected = selectedTab == 0,
                         onClick = {
                             selectedTab = 0
-                            errorMessage = null
+                            localError = null
+                            onClearError()
                         },
                         text = { Text("Login", fontWeight = FontWeight.Bold) }
                     )
@@ -113,20 +114,20 @@ fun AuthScreen(
                         selected = selectedTab == 1,
                         onClick = {
                             selectedTab = 1
-                            errorMessage = null
+                            localError = null
+                            onClearError()
                         },
                         text = { Text("Create Account", fontWeight = FontWeight.Bold) }
                     )
                 }
 
                 if (selectedTab == 0) {
-                    // LOGIN FORM
                     Text(
                         text = "Welcome Back",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "Sign in to access your budget, goals, and insights.",
+                        text = "Sign in to access your personal and family financial space.",
                         style = MaterialTheme.typography.bodySmall.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -136,12 +137,15 @@ fun AuthScreen(
                         value = loginEmail,
                         onValueChange = {
                             loginEmail = it
-                            errorMessage = null
+                            localError = null
+                            onClearError()
                         },
                         label = { Text("Email Address") },
                         placeholder = { Text("name@example.com") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("login_email_input"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_email_input"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
                     )
 
@@ -149,22 +153,30 @@ fun AuthScreen(
                         value = loginPassword,
                         onValueChange = {
                             loginPassword = it
-                            errorMessage = null
+                            localError = null
+                            onClearError()
                         },
                         label = { Text("Password") },
+                        placeholder = { Text("Enter your password") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("login_password_input"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("login_password_input"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                     )
 
                     Button(
                         onClick = {
-                            if (loginEmail.isBlank()) {
-                                errorMessage = "Please enter your email."
+                            if (loginEmail.isBlank() || !loginEmail.contains("@")) {
+                                localError = "Please enter a valid email address."
                                 return@Button
                             }
-                            onLogin(loginEmail)
+                            if (loginPassword.isBlank()) {
+                                localError = "Please enter your password."
+                                return@Button
+                            }
+                            onLogin(loginEmail.trim(), loginPassword)
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -176,7 +188,6 @@ fun AuthScreen(
                         Text("Login", fontWeight = FontWeight.Bold)
                     }
 
-                    // Demo User Action
                     OutlinedButton(
                         onClick = onContinueAsDemo,
                         modifier = Modifier
@@ -188,77 +199,125 @@ fun AuthScreen(
                             contentColor = EmeraldGreen
                         )
                     ) {
-                        Text("⚡ Continue as Demo User (Preloaded Data)", fontWeight = FontWeight.Bold)
+                        Text("⚡ Explore Demo Mode (Sample Data)", fontWeight = FontWeight.Bold)
                     }
 
                     TextButton(
-                        onClick = { selectedTab = 1 },
+                        onClick = {
+                            selectedTab = 1
+                            localError = null
+                            onClearError()
+                        },
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                     ) {
                         Text("Don't have an account? Create Account")
                     }
                 } else {
-                    // REGISTRATION FORM
                     Text(
-                        text = "Start Your Financial Journey",
+                        text = "Create Your Account",
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = "Your financial data is strictly private to your account.",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     )
 
                     OutlinedTextField(
                         value = regName,
-                        onValueChange = { regName = it },
-                        label = { Text("Full Name") },
-                        placeholder = { Text("e.g. Shrusti") },
+                        onValueChange = {
+                            regName = it
+                            localError = null
+                            onClearError()
+                        },
+                        label = { Text("Full Name *") },
+                        placeholder = { Text("Enter your full name") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("reg_name_input")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reg_name_input")
                     )
 
                     OutlinedTextField(
                         value = regEmail,
-                        onValueChange = { regEmail = it },
-                        label = { Text("Email Address") },
-                        placeholder = { Text("e.g. shrusti@example.com") },
+                        onValueChange = {
+                            regEmail = it
+                            localError = null
+                            onClearError()
+                        },
+                        label = { Text("Email Address *") },
+                        placeholder = { Text("name@example.com") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("reg_email_input"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reg_email_input"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
                     )
 
                     OutlinedTextField(
                         value = regPassword,
-                        onValueChange = { regPassword = it },
-                        label = { Text("Password") },
+                        onValueChange = {
+                            regPassword = it
+                            localError = null
+                            onClearError()
+                        },
+                        label = { Text("Password *") },
+                        placeholder = { Text("At least 4 characters") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("reg_password_input"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reg_password_input"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                     )
 
                     OutlinedTextField(
                         value = regIncome,
-                        onValueChange = { regIncome = it.filter { char -> char.isDigit() } },
-                        label = { Text("Approximate Monthly Income (₹)") },
+                        onValueChange = {
+                            regIncome = it.filter { char -> char.isDigit() }
+                            localError = null
+                        },
+                        label = { Text("Monthly Income (Optional)") },
+                        placeholder = { Text("You can add or skip in setup") },
                         leadingIcon = { Text("₹", fontWeight = FontWeight.Bold) },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("reg_income_input"),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reg_income_input"),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                     )
 
                     OutlinedTextField(
                         value = regGoal,
-                        onValueChange = { regGoal = it },
-                        label = { Text("Primary Financial Goal") },
+                        onValueChange = {
+                            regGoal = it
+                            localError = null
+                        },
+                        label = { Text("Primary Financial Goal (Optional)") },
+                        placeholder = { Text("e.g. Build emergency fund") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth().testTag("reg_goal_input")
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reg_goal_input")
                     )
 
                     Button(
                         onClick = {
-                            if (regName.isBlank() || regEmail.isBlank()) {
-                                errorMessage = "Please enter name and email."
+                            if (regName.isBlank()) {
+                                localError = "Please enter your full name."
                                 return@Button
                             }
-                            val inc = regIncome.toDoubleOrNull() ?: 25000.0
-                            onRegister(regName, regEmail, inc, regGoal)
+                            if (regEmail.isBlank() || !regEmail.contains("@")) {
+                                localError = "Please enter a valid email address."
+                                return@Button
+                            }
+                            if (regPassword.length < 4) {
+                                localError = "Password must be at least 4 characters."
+                                return@Button
+                            }
+                            val inc = regIncome.toDoubleOrNull() ?: 0.0
+                            onRegister(regName.trim(), regEmail.trim(), regPassword, inc, regGoal.trim())
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -267,24 +326,30 @@ fun AuthScreen(
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldGreen)
                     ) {
-                        Text("Create Account & Setup", fontWeight = FontWeight.Bold)
+                        Text("Create Account & Continue", fontWeight = FontWeight.Bold)
                     }
 
                     TextButton(
-                        onClick = { selectedTab = 0 },
+                        onClick = {
+                            selectedTab = 0
+                            localError = null
+                            onClearError()
+                        },
                         modifier = Modifier.align(Alignment.CenterHorizontally)
                     ) {
                         Text("Already have an account? Login")
                     }
                 }
 
-                if (errorMessage != null) {
+                if (displayError != null) {
                     Text(
-                        text = errorMessage ?: "",
+                        text = displayError,
                         color = AlertRed,
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("auth_error_text")
                     )
                 }
             }

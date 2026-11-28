@@ -133,7 +133,11 @@ fun StressTestScreen(
                             style = MaterialTheme.typography.labelSmall.copy(color = Indigo100)
                         )
                         Text(
-                            text = "${"%.1f".format(stressResult.monthsCoveredAfterShock)} Months",
+                            text = if (stressResult.hasEnoughData) {
+                                "${"%.1f".format(stressResult.monthsCoveredAfterShock)} Months"
+                            } else {
+                                "-- Months"
+                            },
                             style = MaterialTheme.typography.headlineMedium.copy(
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color.White
@@ -144,11 +148,11 @@ fun StressTestScreen(
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = statusColor.copy(alpha = 0.25f)
+                        color = if (stressResult.hasEnoughData) statusColor.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.15f)
                     ) {
                         Text(
-                            text = stressResult.resilienceStatus.label,
-                            color = statusColor,
+                            text = if (stressResult.hasEnoughData) stressResult.resilienceStatus.label else "Not Enough Data",
+                            color = if (stressResult.hasEnoughData) statusColor else Color.White,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -298,6 +302,25 @@ fun StressTestScreen(
             text = "How a single unmanaged financial risk ripples across your entire financial life.",
             style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
         )
+
+        if (dominoScenarios.isEmpty()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("domino_cascade_empty"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Text(
+                    text = "Add your income and essential expenses to simulate how an EMI or SIP cascades through your monthly cashflow.",
+                    style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
+                    modifier = Modifier.padding(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(20.dp))
+            return
+        }
 
         // Domino Scenario Selector
         Row(

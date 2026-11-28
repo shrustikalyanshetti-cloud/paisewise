@@ -11,8 +11,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface BudgetDao {
-    @Query("SELECT * FROM budgets")
-    fun getAllBudgets(): Flow<List<BudgetEntity>>
+    @Query("SELECT * FROM budgets WHERE userId = :userId")
+    fun getAllBudgets(userId: String): Flow<List<BudgetEntity>>
+
+    @Query("SELECT * FROM budgets WHERE userId = :userId AND category = :category LIMIT 1")
+    suspend fun getBudgetForCategory(userId: String, category: String): BudgetEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertBudget(budget: BudgetEntity): Long
@@ -26,9 +29,12 @@ interface BudgetDao {
     @Delete
     suspend fun deleteBudget(budget: BudgetEntity)
 
-    @Query("DELETE FROM budgets WHERE id = :id")
-    suspend fun deleteById(id: Long)
+    @Query("DELETE FROM budgets WHERE userId = :userId AND category = :category")
+    suspend fun deleteByCategory(userId: String, category: String)
 
-    @Query("DELETE FROM budgets")
-    suspend fun clearAll()
+    @Query("DELETE FROM budgets WHERE id = :id AND userId = :userId")
+    suspend fun deleteById(id: Long, userId: String)
+
+    @Query("DELETE FROM budgets WHERE userId = :userId")
+    suspend fun clearForUser(userId: String)
 }
